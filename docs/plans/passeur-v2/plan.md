@@ -5,8 +5,8 @@
 | Status | `Active` |
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
-| Current phase | M5 |
-| Next slice | M5 |
+| Current phase | Acceptance |
+| Next slice | A8. It uses the maintainer's agent accounts, so it needs their go-ahead. |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -85,8 +85,8 @@ prompts nobody could answer, and services refusing clients from another build.
 | M2 | Durable tasks and Git snapshots | `src/store.ts`, `src/git.ts`, `src/paths.ts` | `Done` |
 | M3 | Agents run, stop, queue and recover | `src/agents.ts`, `src/processes.ts`, `src/runner.ts`, `src/config.ts` | `Done` |
 | M4 | Collision warnings | `src/overlap/` | `Done` |
-| M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Active` |
-| M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Planned` |
+| M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Done` |
+| M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Done` |
 
 Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
 

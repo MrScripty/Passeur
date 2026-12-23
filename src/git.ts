@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PasseurError } from "./errors.ts";
@@ -178,7 +178,9 @@ async function snapshot(gitDirectory: string, workTree: string, message: string)
   try {
     const env = { GIT_DIR: gitDirectory, GIT_WORK_TREE: workTree, GIT_INDEX_FILE: join(scratch, "index") };
     const parent = await git(workTree, ["rev-parse", "HEAD"], env);
-    await git(workTree, ["read-tree", parent], env);
+    // The worktree's own index knows which files are unchanged, which saves reading every one of them.
+    await copyFile(join(gitDirectory, "index"), env.GIT_INDEX_FILE).catch(() => {});
+    await git(workTree, ["read-tree", "--reset", parent], env);
     // Exits with 1 after adding everything it can; what it could not add is listed below.
     const added = await run(workTree, ["add", "--all", "--ignore-errors", "."], env);
     if (added.code > 1)
@@ -227,7 +229,7 @@ export async function commitWorktree(
   const ref = `refs/heads/${branch}`;
   await git(worktree, ["update-ref", "--no-deref", "-m", "passeur: end of turn", ref, result.commit], env);
   await git(worktree, ["symbolic-ref", "HEAD", ref], env);
-  await git(worktree, ["read-tree", result.commit], env);
+  await git(worktree, ["read-tree", "--reset", result.commit], env);
   return result;
 }
 
