@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 import { adapters, agentEnvironment, firstPrompt } from "./agents.ts";
 import { type Config, loadConfig, programOf } from "./config.ts";
 import * as git from "./git.ts";
+import { refreshOverlaps } from "./overlap/refresh.ts";
 import { paths, privateDirectory } from "./paths.ts";
-import { findTaskProcesses, isAlive, SELF, stopTask, TASK_VARIABLE } from "./processes.ts";
+import { isAlive, SELF, stopTask, TASK_VARIABLE } from "./processes.ts";
 import type { Outcome, Store, Task } from "./store.ts";
 
 const POLL_MS = 250;
@@ -48,7 +49,7 @@ export async function startRunner(taskId: string): Promise<void> {
 }
 
 /** Runs the agent once and returns when it and everything it started have stopped. */
-async function runAgent(store: Store, task: Task, config: Config): Promise<Ending> {
+async function runAgent(store: Store, task: Task, config: Config, watch: () => void): Promise<Ending> {
   const agent = config.agents[task.agent];
   if (!agent) return { outcome: "failed", message: `Agent "${task.agent}" is no longer configured.` };
   const adapter = adapters[agent.type];
@@ -111,6 +112,7 @@ async function runAgent(store: Store, task: Task, config: Config): Promise<Endin
     let stopped: Ending | undefined;
     while (exited === undefined) {
       await sleep(POLL_MS);
+      watch();
       if (endedAt) {
         if (Date.now() > endedAt + graceMs) break; // finished, but something keeps it open
       } else if (store.get(task.id).cancel_requested) {
@@ -147,6 +149,29 @@ async function runAgent(store: Store, task: Task, config: Config): Promise<Endin
   }
 }
 
+/** Returns a function, called often, that sometimes snapshots running work and compares it with other work. */
+function watcher(store: Store, task: Task, config: Config): { poll(): void; settled(): Promise<void> } {
+  let next = Date.now() + config.overlap_seconds * 1_000;
+  let running: Promise<void> | undefined;
+  const check = async () => {
+    try {
+      const { commit } = await git.snapshotWorktree(task.repo, task.worktree, `${task.title} (unfinished)`);
+      if (commit !== store.get(task.id).head) store.progress(task.id, SELF, { head: commit });
+      await refreshOverlaps(store, task.id);
+    } catch (error) {
+      console.error(`snapshot: ${describe(error)}`); // files may change underneath; the next one may work
+    }
+    next = Date.now() + config.overlap_seconds * 1_000;
+    running = undefined;
+  };
+  return {
+    poll() {
+      if (task.mode === "implement" && !running && Date.now() > next) running = check();
+    },
+    settled: async () => running,
+  };
+}
+
 /** Commits what the worker left and ends the turn. The work is kept whatever the outcome. */
 async function finish(store: Store, task: Task, { outcome, message }: Ending): Promise<void> {
   let head: string | undefined;
@@ -162,6 +187,7 @@ async function finish(store: Store, task: Task, { outcome, message }: Ending): P
     notes.push(`The worktree could not be committed: ${describe(error)}`);
     if (outcome === "done") outcome = "failed";
   }
+  if (head && store.progress(task.id, SELF, { head })) await refreshOverlaps(store, task.id);
   store.settle(task.id, SELF, outcome, [message, ...notes].filter(Boolean).join("\n\n"), head);
 }
 
@@ -185,7 +211,10 @@ export async function runTask(store: Store, taskId: string): Promise<void> {
       await sleep(POLL_MS);
     }
     const task = store.get(taskId);
-    await finish(store, task, await runAgent(store, task, config));
+    const watch = watcher(store, task, config);
+    const ending = await runAgent(store, task, config, watch.poll);
+    await watch.settled();
+    await finish(store, task, ending);
   } catch (error) {
     await stopTask(taskId, 5_000);
     await finish(store, store.get(taskId), { outcome: "failed", message: describe(error) });
@@ -204,9 +233,4 @@ export async function recover(store: Store): Promise<void> {
         : "Its runner stopped unexpectedly. The work so far is kept; respond to continue.";
     await finish(store, task, { outcome: "lost", message });
   }
-}
-
-/** Whether anything started by a settled task is still running. */
-export async function hasProcesses(taskId: string): Promise<boolean> {
-  return (await findTaskProcesses(taskId)).length > 0;
 }

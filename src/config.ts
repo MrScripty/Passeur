@@ -23,6 +23,8 @@ const configSchema = z
     max_running: z.int().min(1).max(32).default(2),
     max_minutes: z.number().positive().max(1_440).default(180),
     stop_grace_seconds: z.number().positive().max(300).default(5),
+    /** How often a running task is compared with other work. */
+    overlap_seconds: z.number().min(1).max(3_600).default(30),
     default_agent: z.string().optional(),
     agents: z
       .record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/), agentSchema)

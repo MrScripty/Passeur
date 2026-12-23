@@ -2,6 +2,7 @@
  * Compares two lines of work by commit. Git finds the textual conflicts; syntax finds the changes that
  * merge cleanly but do not fit together.
  */
+import { setImmediate } from "node:timers/promises";
 import * as git from "../git.ts";
 import type { OverlapFinding } from "../store.ts";
 import { type Language, languageOf } from "./languages.ts";
@@ -73,6 +74,7 @@ async function computeSide(repo: string, base: string, tip: string): Promise<Sid
     MAX_FILE_BYTES,
   );
   for (const [path, language] of readable) {
+    await setImmediate(); // parsing is synchronous; let the runner attend to its agent
     const [oldText, newText] = [texts.get(`${base}:${path}`), texts.get(`${tip}:${path}`)];
     if (oldText === undefined || newText === undefined) {
       unread.set(path, `not text, or larger than ${MAX_FILE_BYTES} bytes`);
