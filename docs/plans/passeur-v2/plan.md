@@ -5,8 +5,8 @@
 | Status | `Active` |
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
-| Current phase | M1 |
-| Next slice | M1 |
+| Current phase | M2 |
+| Next slice | M2 |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -81,8 +81,8 @@ prompts nobody could answer, and services refusing clients from another build.
 
 | ID | Goal | Write set | State |
 | --- | --- | --- | --- |
-| M1 | Clean base: plan, package, hooks, CI | everything outside `src/` modules below | `Active` |
-| M2 | Durable tasks and Git snapshots | `src/store.ts`, `src/git.ts`, `src/paths.ts` | `Planned` |
+| M1 | Clean base: plan, package, hooks, CI | everything outside `src/` modules below | `Done` |
+| M2 | Durable tasks and Git snapshots | `src/store.ts`, `src/git.ts`, `src/paths.ts` | `Active` |
 | M3 | Agents run, stop, queue and recover | `src/agents.ts`, `src/processes.ts`, `src/runner.ts`, `src/config.ts` | `Planned` |
 | M4 | Collision warnings | `src/overlap/` | `Planned` |
 | M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Planned` |
