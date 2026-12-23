@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # One job, so it is also the single result that decides whether a proposal can merge.
+  result:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -38,13 +39,3 @@ jobs:
         run: node scripts/check.ts push
       - name: Installed package
         run: npm run test:package
-
-  result:
-    if: ${{ always() && !github.event.pull_request.draft }}
-    needs: check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - run: test "$OUTCOME" = success
-        env:
-          OUTCOME: ${{ needs.check.result }}
