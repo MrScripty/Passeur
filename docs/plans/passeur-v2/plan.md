@@ -1,0 +1,97 @@
+# Passeur 2
+
+| Field | Value |
+| --- | --- |
+| Status | `Active` |
+| Acceptance | `pending` |
+| Operation | `start`, requested by the maintainer on 2026-12-23 |
+| Current phase | M1 |
+| Next slice | M1 |
+| Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
+| Issues | [issues.md](issues.md) |
+
+## Objective
+
+A caller hands a coding task to another agent and gets a commit back. Tasks survive the caller, run in
+their own worktrees, and the caller is warned when tasks collide, including collisions Git merges cleanly.
+
+Out of scope: choosing or splitting tasks, merging, running the project's tests, agents negotiating with
+each other, isolating agents from credentials, and platforms other than Linux.
+
+## Why replace version 1
+
+Version 1 completed 2 of the 21 tasks in the maintainer's default state directory. Its causes shaped
+these decisions: rejected final reports, workers that could not or did not commit, nested permission
+prompts nobody could answer, and services refusing clients from another build.
+
+## Decisions
+
+1. **SQLite is the coordinator; there is no service.** Each task has one detached runner process. The
+   caller, runners and CLI share `passeur.db`. Queue limits and state changes are transactions.
+   `node:sqlite` needs Node 24 and no native package.
+2. **Agents run headless, one turn per process** (`codex exec`, `muse exec`). A turn ends when the
+   agent's terminal event has arrived and its processes are gone. The final message is information for the
+   caller and is never parsed. A question is simply a finished turn; `respond` resumes the same session.
+3. **Passeur commits, workers do not.** Codex's sandbox denies writes to a linked worktree's Git
+   directory (observed on 0.179.0), and Passeur needs snapshots of running work anyway. Repository hooks
+   do not run on these commits; they gate integration, where the caller works.
+4. **Policy is fixed at submission.** The agent's own sandbox confines it, and anything needing approval
+   is refused rather than asked.
+5. **A dead runner is visible.** Processes are identified by PID and start time, and every agent process
+   carries its task ID in its environment, so leftovers can be found and stopped.
+6. **Collisions come from Git trees and symbols.** Runners snapshot running work and compare it with other
+   tasks and the target branch: `git merge-tree` for textual conflicts, Tree-sitter for changes to the same
+   symbol and for new code using a symbol another task changed. Parsers are WASM; other file types fall
+   back to file-level overlap.
+7. **Six tools:** submit, wait, respond, cancel, result, finalize.
+8. **Version 1 state is left alone.** Version 2 uses its own directories. It neither reads nor deletes
+   version 1 tasks, worktrees or configuration; version 1 stays available at `46863a2`.
+
+## Composed-design review: applicable
+
+- **Concerns and owners.** `store` owns durable state and transitions; `git` owns worktrees and snapshots;
+  `agents` owns each CLI's arguments and events; `processes` owns process identity and stopping; `runner`
+  owns a turn's lifetime; `overlap` owns comparison; `operations` owns what callers may do; `mcp` and `cli`
+  only present it.
+- **Necessary interleaving.** Stopping an agent's processes must precede the final snapshot. The runner
+  holds that ordering, and recovery of a dead runner reuses the same function.
+- **What callers know.** Task IDs, states, and a branch to merge. Not processes, sessions or worktrees.
+- **Representative changes.** A new agent touches `agents`. A new language touches one table in `overlap`.
+  A new tool touches `operations` and `mcp`. A storage change touches `store`.
+- **Independence.** `overlap` works on two commits and knows nothing of tasks. A failure there is recorded
+  and never affects a task's outcome.
+- **Deletion test.** Removing `overlap` leaves working delegation. Removing any other module pushes its
+  rules into its callers.
+- **Retained machinery.** One database schema version. No protocol, service, lease or generation versions.
+
+## Acceptance
+
+| ID | Claim | Kind | Environment | Status |
+| --- | --- | --- | --- | --- |
+| A1 | Submit, wait, result and finalize work through a real MCP client and a real detached runner | user-workflow | simulated agent | pending |
+| A2 | A task finishes after its caller exits | system | simulated agent | pending |
+| A3 | Cancel leaves no agent process running; a killed runner is reported and its work kept | system | simulated agent | pending |
+| A4 | Uncommitted, committed and malformed-message work is always returned as a commit | system | simulated agent | pending |
+| A5 | Semantic collisions that `git merge-tree` accepts are reported for every supported language | integration | not-applicable | pending |
+| A6 | Codex and Muse CLIs start, confine writes, finish and resume as `agents` expects | contract | installed CLIs, no account | pending |
+| A7 | The packed package installs and serves MCP | release-artifact | representative | pending |
+| A8 | Real Codex and Muse tasks finish and produce the requested commit | user-workflow | required-real, needs the maintainer's accounts | pending |
+
+## Milestones
+
+| ID | Goal | Write set | State |
+| --- | --- | --- | --- |
+| M1 | Clean base: plan, package, hooks, CI | everything outside `src/` modules below | `Active` |
+| M2 | Durable tasks and Git snapshots | `src/store.ts`, `src/git.ts`, `src/paths.ts` | `Planned` |
+| M3 | Agents run, stop, queue and recover | `src/agents.ts`, `src/processes.ts`, `src/runner.ts`, `src/config.ts` | `Planned` |
+| M4 | Collision warnings | `src/overlap/` | `Planned` |
+| M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Planned` |
+| M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Planned` |
+
+Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
+
+## Re-plan when
+
+- an agent CLI cannot run headless, resume, or confine writes;
+- `node:sqlite` cannot serialize the queue under concurrent runners; or
+- collision warnings prove too noisy to act on.

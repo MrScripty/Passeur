@@ -1,0 +1,10 @@
+#!/bin/sh
+# Push stage. Budget: 60 s. Package installation is left to hosted CI, and
+# `npm run test:agents` is run on request because it needs the agent CLIs.
+needed=no
+while read -r local_ref local_oid _remote_ref _remote_oid; do
+  case "$local_ref" in refs/tags/*) continue ;; esac
+  case "$local_oid" in *[!0]*) needed=yes ;; esac
+done
+[ "$needed" = yes ] || exit 0
+exec node scripts/check.ts push

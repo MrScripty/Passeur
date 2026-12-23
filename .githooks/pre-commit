@@ -1,0 +1,3 @@
+#!/bin/sh
+# Commit stage. Budget: 3 s. Types and tests are left to pre-push.
+exec node scripts/check.ts staged
