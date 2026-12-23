@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as git from "../../src/git.ts";
 import { paths } from "../../src/paths.ts";
-import { stopTask } from "../../src/processes.ts";
+import { isAlive, stopTask } from "../../src/processes.ts";
 import { startRunner } from "../../src/runner.ts";
 import { type Mode, Store, type Task } from "../../src/store.ts";
 import { createRepo, temporary } from "./repo.ts";
@@ -40,8 +40,8 @@ export async function isolate(t: TestContext, config: Record<string, unknown> = 
   const ids: string[] = [];
   t.after(async () => {
     for (const id of ids) {
-      const runner = store.get(id).runner;
-      if (runner) process.kill(Number(runner.split(":")[1]), "SIGKILL");
+      const runner = store.find(id)?.runner;
+      if (runner && isAlive(runner)) process.kill(Number(runner.split(":")[1]), "SIGKILL");
       await stopTask(id, 0);
     }
     store.close();
@@ -77,5 +77,7 @@ export async function isolate(t: TestContext, config: Record<string, unknown> = 
       const task = store.get(id);
       return task.state === "queued" || task.state === "running" ? undefined : task;
     });
-  return { home, root, repository, store, start, settled };
+  /** For tasks started by other means, so that nothing outlives a failed test. */
+  const track = (id: string) => ids.push(id);
+  return { home, root, repository, store, start, settled, track };
 }

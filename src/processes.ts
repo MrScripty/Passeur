@@ -59,6 +59,21 @@ export async function findTaskProcesses(taskId: string): Promise<Process[]> {
   return all.map((entry) => entry.process).filter((process) => members.has(process.pid));
 }
 
+/** The task this process belongs to, if an agent started it, however indirectly. */
+export function enclosingTask(): string | undefined {
+  for (let pid = process.pid; pid > 1; ) {
+    try {
+      const environment = readFileSync(`/proc/${pid}/environ`, "latin1").split("\0");
+      const marker = environment.find((entry) => entry.startsWith(`${TASK_VARIABLE}=`));
+      if (marker) return marker.slice(TASK_VARIABLE.length + 1);
+      pid = parse(pid, readFileSync(`/proc/${pid}/stat`, "utf8"))?.parent ?? 0;
+    } catch {
+      return undefined; // reached a process of another user
+    }
+  }
+  return undefined;
+}
+
 function signal(process: Process, name: NodeJS.Signals): void {
   if (!isAlive(process.identity)) return;
   try {

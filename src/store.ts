@@ -93,6 +93,8 @@ export type OverlapFinding = Readonly<{
   symbol: string | null;
   detail: string;
 }>;
+/** One side of a comparison: a task, or a branch by its full name, and the commit compared. */
+export type ComparedTip = Readonly<{ id: string; head: string }>;
 export type Overlap = OverlapFinding & Readonly<{ a: string; b: string; seq: number }>;
 
 export const isActive = (task: Task): boolean => task.state === "queued" || task.state === "running";
@@ -232,7 +234,7 @@ export class Store {
   }
 
   /** Records progress. Only the runner that owns the task may, and only while it does. */
-  progress(id: string, runner: string, changes: { session?: string; head?: string }): boolean {
+  progress(id: string, runner: string, changes: Partial<Pick<Task, "session" | "head">>): boolean {
     const entries = Object.entries(changes);
     const assignments = entries.map(([column]) => `${column} = ?`).join(", ");
     return (
@@ -293,11 +295,16 @@ export class Store {
     });
   }
 
-  finalize(id: string, seen: Task, disposition: "integrated" | "archived"): void {
+  finalize(seen: Task, disposition: "integrated" | "archived", head: string | null): void {
+    const { id } = seen;
     this.#transaction(() => {
       const unchanged = "state = ? AND head IS ? AND turn = ?";
       if (
-        !this.#change(id, unchanged, [seen.state, seen.head, seen.turn], { state: "closed", disposition })
+        !this.#change(id, unchanged, [seen.state, seen.head, seen.turn], {
+          state: "closed",
+          disposition,
+          head,
+        })
       ) {
         throw new PasseurError("conflict", `Task ${id} changed while it was being finalized`);
       }
@@ -305,33 +312,42 @@ export class Store {
     });
   }
 
-  /** Replaces what is known about a pair. Findings that persist keep their original position. */
-  recordOverlaps(repo: string, a: string, b: string, findings: readonly OverlapFinding[]): void {
+  /** Replaces what is known about a pair of tasks, or a task and a branch. Findings that persist keep their original position. */
+  recordOverlaps(repo: string, a: ComparedTip, b: ComparedTip, findings: readonly OverlapFinding[]): void {
     this.#transaction(() => {
+      for (const { id, head } of [a, b]) {
+        const task = this.find(id);
+        // Whoever moved the task on, or closed it, compares it again; this result is out of date.
+        if (task && (task.head !== head || task.state === "closed")) return;
+      }
       const known = new Set(
         this.#sql("SELECT fingerprint FROM overlaps WHERE a = ? AND b = ?")
-          .all(a, b)
+          .all(a.id, b.id)
           .map((row) => String(row.fingerprint)),
       );
       const current = new Map(findings.map((f) => [JSON.stringify([f.kind, f.path, f.symbol]), f]));
       for (const fingerprint of known) {
         if (!current.has(fingerprint)) {
-          this.#sql("DELETE FROM overlaps WHERE a = ? AND b = ? AND fingerprint = ?").run(a, b, fingerprint);
+          this.#sql("DELETE FROM overlaps WHERE a = ? AND b = ? AND fingerprint = ?").run(
+            a.id,
+            b.id,
+            fingerprint,
+          );
         }
       }
       for (const [fingerprint, f] of current) {
         if (known.has(fingerprint)) {
           this.#sql("UPDATE overlaps SET detail = ? WHERE a = ? AND b = ? AND fingerprint = ?").run(
             f.detail,
-            a,
-            b,
+            a.id,
+            b.id,
             fingerprint,
           );
         } else {
           this.#sql("INSERT INTO overlaps VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
             repo,
-            a,
-            b,
+            a.id,
+            b.id,
             fingerprint,
             f.kind,
             f.path,

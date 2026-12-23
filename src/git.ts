@@ -124,6 +124,10 @@ export async function refCommit(repo: string, ref: string): Promise<string | und
   return code === 0 ? stdout.trim() : undefined;
 }
 
+export async function hasUncommittedChanges(directory: string): Promise<boolean> {
+  return (await git(directory, ["status", "--porcelain"])) !== "";
+}
+
 /** A short, stable directory name for a repository. */
 export const repositoryKey = (repo: string): string =>
   createHash("sha256").update(repo).digest("hex").slice(0, 16);
@@ -133,7 +137,7 @@ export async function addWorktree(repo: string, path: string, branch: string, ba
   await git(repo, ["worktree", "add", "--quiet", "-b", branch, path, base]);
 }
 
-const exists = (path: string) =>
+export const exists = (path: string) =>
   access(path).then(
     () => true,
     () => false,
@@ -207,12 +211,6 @@ export async function snapshotWorktree(repo: string, worktree: string, message: 
   return snapshot(await adminDirectory(repo, worktree), worktree, message);
 }
 
-/** Snapshots the caller's own uncommitted work. */
-export async function snapshotCheckout(repository: Repository, message: string): Promise<Snapshot> {
-  const directory = await git(repository.root, ["rev-parse", "--absolute-git-dir"]);
-  return snapshot(directory, repository.root, message);
-}
-
 /**
  * Commits a stopped worker's files to the task branch. Commits the worker made itself are kept. The branch
  * is set even if the worker switched away from it, so the result is always there.
@@ -248,7 +246,8 @@ export async function removeWorktree(
 ): Promise<void> {
   if (await exists(worktree)) await git(repo, ["worktree", "remove", "--force", worktree]);
   else await git(repo, ["worktree", "prune"]);
-  await git(repo, ["update-ref", "-d", `refs/heads/${branch}`, head]);
+  const ref = `refs/heads/${branch}`;
+  if (await refCommit(repo, ref)) await git(repo, ["update-ref", "-d", ref, head]);
 }
 
 export const archiveRef = (id: string): string => `refs/passeur/archive/${id}`;
@@ -267,6 +266,10 @@ export async function changedFiles(repo: string, from: string, to: string): Prom
     const count = (value: string) => (value === "-" ? null : Number(value));
     return { path: path.join("\t"), added: count(added), removed: count(removed) };
   });
+}
+
+export async function countCommits(repo: string, from: string, to: string): Promise<number> {
+  return Number(await git(repo, ["rev-list", "--count", `${from}..${to}`]));
 }
 
 export async function mergeBase(repo: string, a: string, b: string): Promise<string | undefined> {

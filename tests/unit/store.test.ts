@@ -90,26 +90,35 @@ test("another turn needs a settled task, and closing needs an unchanged one", (t
   store.settle("a", "runner-a", "done", "ok", "h1");
   const seen = store.get("a");
   assert.equal(store.requeue("a", "more").turn, 2);
-  assert.throws(() => store.finalize("a", seen, "integrated"), { code: "conflict" });
+  assert.throws(() => store.finalize(seen, "integrated", "h1"), { code: "conflict" });
   store.setRunner("a", "r2");
   store.settle("a", "r2", "done", "ok", "h2");
-  store.finalize("a", store.get("a"), "archived");
+  store.finalize(store.get("a"), "archived", "h2");
   assert.throws(() => store.requeue("a", "more"), { code: "conflict" });
   assert.deepEqual(store.open("/repo"), []);
 });
 
 test("persisting overlaps keep their position and resolved ones disappear", (t) => {
   const { store } = open(t);
+  const [a, main] = [
+    { id: "a", head: "h1" },
+    { id: "refs/heads/main", head: "m1" },
+  ];
+  queued(store, "a");
+  store.progress("a", "runner-a", { head: "h1" });
   const finding = (path: string, detail = "d") => ({ kind: "conflict", path, symbol: null, detail });
-  store.recordOverlaps("/repo", "a", "b", [finding("x"), finding("y")]);
+  store.recordOverlaps("/repo", a, main, [finding("x"), finding("y")]);
   const [first] = store.overlaps("/repo");
   const clock = store.clock();
-  store.recordOverlaps("/repo", "a", "b", [finding("x", "new detail")]);
+  store.recordOverlaps("/repo", a, main, [finding("x", "new detail")]);
+  const expected = [{ ...first, detail: "new detail" }];
   assert.deepEqual(
     store.overlaps("/repo").map((overlap) => ({ ...overlap })),
-    [{ ...first, detail: "new detail" }],
+    expected,
   );
   assert.equal(store.clock(), clock);
+  store.recordOverlaps("/repo", { id: "a", head: "stale" }, main, []);
+  assert.equal(store.overlaps("/repo").length, 1);
 });
 
 test("competing processes never exceed the limit", async (t) => {

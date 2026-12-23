@@ -5,8 +5,8 @@
 | Status | `Active` |
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
-| Current phase | M4 |
-| Next slice | M4 |
+| Current phase | M5 |
+| Next slice | M5 |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -68,13 +68,13 @@ prompts nobody could answer, and services refusing clients from another build.
 
 | ID | Claim | Kind | Environment | Status |
 | --- | --- | --- | --- | --- |
-| A1 | Submit, wait, result and finalize work through a real MCP client and a real detached runner | user-workflow | simulated agent | pending |
-| A2 | A task finishes after its caller exits | system | simulated agent | pending |
-| A3 | Cancel leaves no agent process running; a killed runner is reported and its work kept | system | simulated agent | pending |
-| A4 | Uncommitted, committed and malformed-message work is always returned as a commit | system | simulated agent | pending |
+| A1 | Submit, wait, result and finalize work through a real MCP client and a real detached runner | user-workflow | simulated agent | passed: `tests/system/tools.test.ts` |
+| A2 | A task finishes after its caller exits | system | simulated agent | passed: `tests/system/tools.test.ts` |
+| A3 | Cancel leaves no agent process running; a killed runner is reported and its work kept | system | simulated agent | passed: `tests/system/{stopping,recovery}.test.ts` |
+| A4 | Uncommitted, committed and malformed-message work is always returned as a commit | system | simulated agent | passed: `tests/system/results.test.ts` |
 | A5 | Semantic collisions that `git merge-tree` accepts are reported for every supported language | integration | not-applicable | passed: `tests/overlap` |
 | A6 | Codex and Muse CLIs start, confine writes, finish and resume as `agents` expects | contract | installed CLIs, no account | passed: `npm run test:agents`, codex-cli 0.179.0 and Muse Code 1.4.14 |
-| A7 | The packed package installs and serves MCP | release-artifact | representative | pending |
+| A7 | The packed package installs and serves MCP | release-artifact | representative | passed: `npm run test:package` |
 | A8 | Real Codex and Muse tasks finish and produce the requested commit | user-workflow | required-real, needs the maintainer's accounts | pending |
 
 ## Milestones
@@ -84,8 +84,8 @@ prompts nobody could answer, and services refusing clients from another build.
 | M1 | Clean base: plan, package, hooks, CI | everything outside `src/` modules below | `Done` |
 | M2 | Durable tasks and Git snapshots | `src/store.ts`, `src/git.ts`, `src/paths.ts` | `Done` |
 | M3 | Agents run, stop, queue and recover | `src/agents.ts`, `src/processes.ts`, `src/runner.ts`, `src/config.ts` | `Done` |
-| M4 | Collision warnings | `src/overlap/` | `Active` |
-| M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Planned` |
+| M4 | Collision warnings | `src/overlap/` | `Done` |
+| M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Active` |
 | M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Planned` |
 
 Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
