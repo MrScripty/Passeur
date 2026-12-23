@@ -1,5 +1,6 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
-import { loadConfig, locate, programOf } from "./config.ts";
+import { adapters, missingFor, programOf } from "./agents.ts";
+import { loadConfig, locate } from "./config.ts";
 import { PasseurError } from "./errors.ts";
 import { gitVersion } from "./git.ts";
 import { serve } from "./mcp.ts";
@@ -48,10 +49,19 @@ async function doctor(): Promise<boolean> {
       async () => {
         const agents = Object.entries((await loadConfig()).agents);
         const found = await Promise.all(
-          agents.map(async ([name, agent]) => [name, await locate(programOf(agent))]),
+          agents.map(async ([name, agent]) => {
+            const missing = await missingFor(agent);
+            if (missing.length > 0) return { usable: false, line: `${name}: needs ${missing.join(", ")}` };
+            try {
+              const found = (await adapters[agent.type].check?.(agent)) ?? (await locate(programOf(agent)));
+              return { usable: true, line: `${name}: ${found}` };
+            } catch (error) {
+              return { usable: false, line: `${name}: ${(error as Error).message}` };
+            }
+          }),
         );
-        if (!found.some(([, path]) => path)) throw new Error("no configured agent is installed");
-        return found.map(([name, path]) => `${name}: ${path ?? "not installed"}`).join(", ");
+        if (!found.some(({ usable }) => usable)) throw new Error("no configured agent can run");
+        return found.map(({ line }) => line).join("\n              ");
       },
     ],
   ];

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chooseAgent, loadConfig } from "../../src/config.ts";
+import { chooseAgent } from "../../src/agents.ts";
+import { loadConfig } from "../../src/config.ts";
 import { temporary } from "../support/repo.ts";
 
 test("no configuration is needed", async (t) => {
   const config = await loadConfig(join(temporary(t), "absent.json"));
-  assert.deepEqual(Object.keys(config.agents), ["codex", "muse"]);
+  assert.deepEqual(Object.keys(config.agents), ["codex", "claude", "muse", "opencode", "pumas"]);
   assert.equal(config.agents.codex?.network, false);
 });
 
@@ -18,6 +19,7 @@ test("mistakes are named instead of ignored", async (t) => {
     ['{"max_runing": 3}', /max_runing/],
     ['{"agents": {"x": {"type": "gpt"}}}', /agents\.x\.type/],
     ['{"default_agent": "nobody"}', /default_agent/],
+    ['{"agents": {"x": {"type": "codex", "library": "/x"}}}', /only for agents of type pumas/],
   ] as const) {
     writeFileSync(path, text);
     await assert.rejects(loadConfig(path), (error: Error & { code?: string }) => {

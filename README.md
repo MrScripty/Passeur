@@ -5,14 +5,23 @@ back as a commit on its own branch. While tasks run, Passeur compares them and w
 including when Git would merge them without complaint.
 
 It is an [MCP](https://modelcontextprotocol.io) server for the agent that delegates. The agents that do the
-work are [Codex](https://github.com/openai/codex) and Muse Code, run through their own command-line programs
-and your existing logins.
+work are [Codex](https://github.com/openai/codex), [Claude Code](https://code.claude.com), Muse Code and
+[OpenCode](https://opencode.ai), run through their own command-line programs and your existing logins. OpenCode
+can also work on a local model served by [Pumas Library](https://github.com/MrScripty/Pumas-Library).
 
 > Version 2 is a rewrite, still in alpha, on the `v2` branch. It does not read or change anything version 1 stored.
 
 ## Install
 
-You need Linux, Node.js 24 or newer, Git 2.40 or newer, and `codex` or `muse` installed and logged in.
+You need Linux, Node.js 24 or newer, Git 2.40 or newer, and at least one agent installed and logged in:
+
+| Agent | Program | Also needs |
+| --- | --- | --- |
+| `codex` | `codex` | |
+| `claude` | `claude` | `bwrap`, `socat` |
+| `muse` | `muse` | |
+| `opencode` | `opencode` 2 | `bwrap` |
+| `pumas` | `opencode` 2 | `bwrap`, and Pumas Library 0.9.0 or newer, open with a chat model loaded |
 
 ```sh
 git clone --branch v2 https://github.com/MrScripty/Passeur.git && cd Passeur
@@ -90,20 +99,35 @@ Nothing is required. To change something, create `~/.config/passeur/config.json`
 | `stop_grace_seconds` | 5 | Time to exit before being killed. |
 | `overlap_seconds` | 30 | Time between comparisons of running work. |
 | `default_agent` | first installed | |
-| `agents.*.type` | | `codex` or `muse`. |
+| `agents.*.type` | | `codex`, `claude`, `muse`, `opencode` or `pumas`. |
 | `agents.*.program` | the type | Path of the program, if it is not on `PATH`. |
-| `agents.*.model` | the program's default | |
+| `agents.*.model` | the program's default | For OpenCode, `provider/model`. For Pumas, a served model; needed only if it serves several. |
 | `agents.*.network` | `false` | Whether commands the agent runs can use the network. |
 | `agents.*.args` | `[]` | Extra arguments for the program. |
-| `agents.*.env` | `[]` | Names of further environment variables to pass on. |
+| `agents.*.env` | `[]` | Names of further environment variables to pass on, such as an API key. |
+| `agents.*.library` | the one that is open | For Pumas: the library's folder. |
+| `agents.*.pumas_rpc` | on `PATH`, or from the desktop package | For Pumas: path of `pumas-rpc`. |
 
 If you list `agents`, only those are available.
 
+Codex and Claude Code run without your own settings for them, so hooks and MCP servers you added there do not
+apply. OpenCode reads yours, because providers are defined there, but MCP tools are denied and a repository's
+own OpenCode configuration is not loaded.
+
+### Local models with Pumas Library
+
+Open Pumas Library, load a chat model that can call tools, and submit with agent `pumas`. Passeur asks the running
+library for its address and models before every turn, so nothing else needs setting up. `passeur doctor` shows the
+model it would use, or what is missing. Pumas reports whether vLLM and SGLang models can call tools; for other
+engines, such as llama.cpp, it does not, and a model that cannot will answer without changing anything.
+
 ## What confines a delegated agent
 
-The agent's own sandbox does: commands it runs can write only to its worktree and temporary directories, and
-have no network unless you allow it. Reviews cannot change files. Nothing prompts for approval; what
-the sandbox does not allow is refused.
+Commands an agent runs can write only to its worktree and temporary directories, and have no network unless you
+allow it. Its editing tools are confined to the same places. Reviews cannot change files. Nothing prompts for
+approval; what the sandbox does not allow is refused. Codex, Muse and Claude Code do this with their own sandbox.
+OpenCode has none, so Passeur runs it inside [Bubblewrap](https://github.com/containers/bubblewrap): OpenCode itself
+can also write its own data directories and reach its model, but the commands it runs cannot.
 
 This guards against accidents, not against a hostile agent. It can read whatever your user can read, and it runs
 with your login for that agent. Passeur gives it an ordinary login environment without the rest of your

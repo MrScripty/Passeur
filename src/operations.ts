@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { chooseAgent, loadConfig } from "./config.ts";
+import { chooseAgent } from "./agents.ts";
+import { loadConfig } from "./config.ts";
 import { PasseurError } from "./errors.ts";
 import * as git from "./git.ts";
 import { refreshOverlaps } from "./overlap/refresh.ts";
