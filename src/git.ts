@@ -283,17 +283,57 @@ export async function mergeConflicts(repo: string, a: string, b: string): Promis
   return splitZ(stdout).slice(1);
 }
 
-/** The text of a file in a commit, or undefined if it is absent, binary or larger than `limit` bytes. */
-export async function readText(
+function catFile(repo: string, mode: string, specs: readonly string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const options = { cwd: repo, env: environment(), maxBuffer: 1 << 29, encoding: "buffer" as const };
+    const child = execFile("git", [...SAFE, "cat-file", mode, "-z"], options, (error, stdout) => {
+      if (error) reject(new PasseurError("unavailable", `git cat-file: ${error.message}`));
+      else resolve(stdout);
+    });
+    child.stdin?.on("error", () => {}); // the exit status says what went wrong
+    child.stdin?.end(specs.map((spec) => `${spec}\0`).join(""));
+  });
+}
+
+/**
+ * Reads files given as `commit:path`. An absent file reads as empty. A file that is binary or larger than
+ * `limit` bytes is left out of the result.
+ */
+export async function readTexts(
   repo: string,
-  commit: string,
-  path: string,
+  specs: readonly string[],
   limit: number,
-): Promise<string | undefined> {
-  const size = await run(repo, ["cat-file", "-s", `${commit}:${path}`]);
-  if (size.code !== 0 || Number(size.stdout) > limit) return undefined;
-  const { code, stdout } = await run(repo, ["cat-file", "blob", `${commit}:${path}`]);
-  return code === 0 && !stdout.includes("\0") ? stdout : undefined;
+): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  const wanted: string[] = [];
+  const read = async (mode: "--batch-check" | "--batch", names: readonly string[]) => {
+    if (names.length === 0) return;
+    const output = await catFile(repo, mode, names);
+    let position = 0;
+    for (const spec of names) {
+      const missing = Buffer.from(`${spec} missing\n`);
+      if (output.subarray(position, position + missing.length).equals(missing)) {
+        texts.set(spec, "");
+        position += missing.length;
+        continue;
+      }
+      const end = output.indexOf(10, position);
+      const size = Number(output.toString("latin1", position, end).split(" ")[2]);
+      if (end < 0 || !Number.isSafeInteger(size))
+        throw new PasseurError("unavailable", "git cat-file: unexpected output");
+      position = end + 1;
+      if (mode === "--batch-check") {
+        if (size <= limit) wanted.push(spec);
+      } else {
+        const content = output.subarray(position, position + size);
+        if (!content.includes(0)) texts.set(spec, content.toString("utf8"));
+        position += size + 1;
+      }
+    }
+  };
+  await read("--batch-check", specs);
+  await read("--batch", wanted);
+  return texts;
 }
 
 export async function gitVersion(): Promise<string> {
