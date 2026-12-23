@@ -34,7 +34,10 @@ test("the installed server completes a task and finds collisions", async (t) => 
   const { client, call } = await connect(root, [join(prefix, "bin/passeur")]);
   t.after(() => client.close());
   const tasks = [];
-  for (const prompt of ["SH echo 'def size(a): return a' > x.py", "SH echo 'size()' > y.py"]) {
+  for (const prompt of [
+    "SH echo 'def size(a): return a' > x.py",
+    "SH printf 'from x import size\\nsize()\\n' > y.py",
+  ]) {
     const task = await call("submit", { title: "Task", prompt });
     track(task.task_id);
     tasks.push(task.task_id);

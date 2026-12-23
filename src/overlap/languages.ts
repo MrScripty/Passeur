@@ -3,7 +3,7 @@
 /**
  * - callable: its body can change without affecting users, its other parts cannot
  * - value: the same, with its initial value in place of a body
- * - type: any part of it can affect users
+ * - type: its members are symbols of their own, or its body
  * - scope: only names what is inside it
  */
 export type Role = "callable" | "value" | "type" | "scope";
@@ -31,6 +31,9 @@ const SCRIPT: Language["symbols"] = {
   internal_module: "scope",
   public_field_definition: "value",
   field_definition: "value",
+  property_signature: "value",
+  method_signature: "callable",
+  enum_assignment: "value",
   variable_declarator: "value",
 };
 
@@ -41,11 +44,12 @@ const cpp: Language = {
   symbols: {
     function_definition: "callable",
     declaration: "value",
-    field_declaration: "type",
+    field_declaration: "value",
     class_specifier: "type",
     struct_specifier: "type",
     union_specifier: "type",
     enum_specifier: "type",
+    enumerator: "value",
     alias_declaration: "type",
     type_definition: "type",
     preproc_def: "value",
@@ -75,6 +79,8 @@ const kotlin: Language = {
     type_alias: "type",
     function_declaration: "callable",
     property_declaration: "value",
+    enum_entry: "value",
+    class_parameter: "value",
   },
 };
 
@@ -108,6 +114,8 @@ const byExtension: Readonly<Record<string, Language>> = {
       macro_definition: "type",
       const_item: "value",
       static_item: "value",
+      field_declaration: "value",
+      enum_variant: "value",
       impl_item: "scope",
       mod_item: "scope",
     },
@@ -122,6 +130,8 @@ const byExtension: Readonly<Record<string, Language>> = {
       type_alias: "type",
       const_spec: "value",
       var_spec: "value",
+      field_declaration: "value",
+      method_elem: "callable",
     },
   },
   java: {
@@ -136,6 +146,7 @@ const byExtension: Readonly<Record<string, Language>> = {
       method_declaration: "callable",
       constructor_declaration: "callable",
       variable_declarator: "value",
+      enum_constant: "value",
     },
   },
   cs: {
@@ -148,10 +159,11 @@ const byExtension: Readonly<Record<string, Language>> = {
       interface_declaration: "type",
       enum_declaration: "type",
       delegate_declaration: "type",
-      property_declaration: "type",
+      property_declaration: "value",
       method_declaration: "callable",
       constructor_declaration: "callable",
       variable_declarator: "value",
+      enum_member_declaration: "value",
       namespace_declaration: "scope",
     },
   },
@@ -167,6 +179,7 @@ const byExtension: Readonly<Record<string, Language>> = {
       method_declaration: "callable",
       const_element: "value",
       property_element: "value",
+      enum_case: "value",
     },
   },
   kt: kotlin,
@@ -179,7 +192,7 @@ const byExtension: Readonly<Record<string, Language>> = {
   zig: {
     family: "zig",
     grammar: "zig",
-    symbols: { function_declaration: "callable", variable_declaration: "value" },
+    symbols: { function_declaration: "callable", variable_declaration: "value", container_field: "value" },
   },
   odin: {
     family: "odin",
@@ -195,6 +208,7 @@ const byExtension: Readonly<Record<string, Language>> = {
       const_declaration: "value",
       var_declaration: "value",
       variable_declaration: "value",
+      field: "value",
     },
   },
   rb: ruby,

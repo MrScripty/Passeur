@@ -1,119 +1,95 @@
-/** Reads the symbols a file defines, and the names it uses, from its syntax. */
-
+/** Reads the symbols a file defines, and the names it mentions, from its syntax. */
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
-import wasm from "@vscode/tree-sitter-wasm";
+import { type Contract, contentsOf, contractOf, fieldsOf, parametersIn } from "./contract.ts";
 import { FUNCTION_VALUES, type Language, type Role, TYPE_VALUES, WRAPPERS } from "./languages.ts";
-
-type Node = {
-  type: string;
-  field: string | null;
-  /** Source text, for nodes without children. */
-  text: string;
-  children: Node[];
-  parent: Node | undefined;
-};
+import {
+  child,
+  childOf,
+  compact,
+  leaves,
+  loadGrammar,
+  type Node,
+  parse,
+  scriptOnly,
+  text,
+} from "./syntax.ts";
 
 export type FileSymbol = Readonly<{
   /** Dotted path within the file, such as `Store.get`. */
   name: string;
   /** Last part of the name: what users write. */
   short: string;
-  /** Name of the type it belongs to, if any. */
-  owner: string | undefined;
+  role: Role;
   /** What users depend on, and the rest. Comments and layout are left out of both. */
   signature: string;
   body: string;
+  contract: Contract;
+  needs: Needs;
+  /** Each definition of the name, when there are several: overloads and reopened types. */
+  parts: readonly string[];
 }>;
+
+/** What a type asks of the code that makes one, implements it or lists its cases. */
+export type Needs = Readonly<{
+  /** Undefined if it is not known. */
+  construct: Contract | undefined;
+  /** Members to define, by name. */
+  implement: Readonly<Record<string, Contract>>;
+  match: readonly string[];
+}>;
+const NOTHING: Needs = { construct: undefined, implement: {}, match: [] };
 
 export type FileFacts = Readonly<{
   symbols: ReadonlyMap<string, FileSymbol>;
-  /** Uses of each name, counted by the symbol they appear in ("" outside any symbol). */
-  uses: ReadonlyMap<string, ReadonlyMap<string, number>>;
-  /** Names given to parameters and local variables. */
-  locals: ReadonlySet<string>;
+  /** How often the file mentions each name, other than to define it. */
+  mentions: ReadonlyMap<string, number>;
 }>;
 
-/** Grammars the package does not include. See `grammars/README.md`. */
-const VENDORED: ReadonlySet<string> = new Set(["kotlin", "lua", "odin", "zig"]);
-
-const parsers = new Map<string, Promise<wasm.Parser>>();
-let initialized: Promise<void> | undefined;
-
-function parserFor(grammar: string): Promise<wasm.Parser> {
-  let parser = parsers.get(grammar);
-  if (!parser) {
-    parser = (async () => {
-      initialized ??= wasm.Parser.init();
-      await initialized;
-      const file = VENDORED.has(grammar)
-        ? new URL(`../../grammars/tree-sitter-${grammar}.wasm`, import.meta.url)
-        : new URL(`./tree-sitter-${grammar}.wasm`, import.meta.resolve("@vscode/tree-sitter-wasm"));
-      const language = await wasm.Language.load(fileURLToPath(file));
-      const created = new wasm.Parser();
-      created.setLanguage(language);
-      return created;
-    })();
-    parsers.set(grammar, parser);
-  }
-  return parser;
-}
-
-/** Copies the tree out of the parser, leaving out comments. */
-function copy(cursor: wasm.TreeCursor): Node {
-  const root: Node = { type: cursor.nodeType, field: null, text: "", children: [], parent: undefined };
-  let parent = root;
-  if (!cursor.gotoFirstChild()) return root;
-  for (;;) {
-    const type = cursor.nodeType;
-    const node: Node = { type, field: cursor.currentFieldName, text: "", children: [], parent };
-    const comment = type.includes("comment");
-    if (!comment) parent.children.push(node);
-    if (!comment && cursor.gotoFirstChild()) {
-      parent = node;
-      continue;
-    }
-    node.text = cursor.nodeText;
-    while (!cursor.gotoNextSibling()) {
-      if (!cursor.gotoParent() || !parent.parent) return root;
-      parent = parent.parent;
-    }
-  }
-}
-
-const child = (node: Node, ...fields: string[]) =>
-  node.children.find((c) => c.field && fields.includes(c.field));
-
-function* leaves(node: Node, skip?: (node: Node) => boolean): Generator<Node> {
-  if (skip?.(node)) return;
-  if (node.children.length === 0) yield node;
-  else for (const inner of node.children) yield* leaves(inner, skip);
-}
-
-const text = (node: Node | undefined, skip?: (node: Node) => boolean): string =>
-  node ? Array.from(leaves(node, skip), (leaf) => leaf.text).join(" ") : "";
+/** A parsed file. Trees are large, so these are not kept. */
+export type Analysis = FileFacts &
+  Readonly<{
+    root: Node;
+    /** The definition of each symbol that has only one. */
+    nodes: ReadonlyMap<string, Node>;
+    /** The name of each definition. */
+    names: ReadonlyMap<Node, string>;
+    /** Leaves that name what is being defined. */
+    defining: ReadonlySet<Node>;
+  }>;
 
 const isDocstring = (node: Node) =>
   node.type === "expression_statement" && node.children.length === 1 && node.children[0]?.type === "string";
 
 const NAME = /^(\w|[$#@~])[\w$]*[?!]?$/u;
+export const IDENTIFIER: RegExp = /(identifier|^constant|^name|^word|pattern|implicit_parameter)$/;
+const CONSTRUCTORS = ["constructor", "__init__", "__construct", "initialize"];
 
-/** The defined name, with the type it belongs to when the syntax gives one. */
-function nameOf(node: Node): string[] | undefined {
+/** `Q` for `m::Q<T>`. */
+function typeName(node: Node | undefined): string {
+  const inner = child(node, "type") ?? child(node, "name");
+  return inner ? typeName(inner) : (text(node).split(" ").at(-1) ?? "");
+}
+
+/** The leaves naming what a node defines, and the path they stand for. */
+function namesOf(node: Node): { path: string[]; leaves: Node[] }[] {
   if (node.type === "impl_item") {
-    const type = text(child(node, "type")).split(" ")[0] ?? "";
+    const type = typeName(child(node, "type"));
     const trait = child(node, "trait");
-    return [trait ? `${text(trait).replaceAll(" ", "")} for ${type}` : type];
+    return [{ path: [trait ? `${text(trait).replaceAll(" ", "")} for ${type}` : type], leaves: [] }];
   }
-  let name =
-    child(node, "name", "property") ?? (/^assignment/.test(node.type) ? child(node, "left") : undefined);
-  if (!name) {
-    if (node.type === "const_element") name = node.children[0];
+  if (/_specifier$/.test(node.type) && !child(node, "body")) return []; // only mentions the type
+  let found = node.children.filter((c) => c.field === "name" || c.field === "property");
+  if (node.type === "field") found = node.children.filter((c) => c.type === "identifier");
+  else if (!/^(field_declaration|const_spec|var_spec)$/.test(node.type)) found.splice(1);
+  const left = /^assignment/.test(node.type) ? child(node, "left") : undefined;
+  if (found.length === 0 && left) found = [left];
+  if (found.length === 0) {
+    let name = node.type === "const_element" ? node.children[0] : undefined;
     // Some grammars do not label the name.
-    name ??= node.children.find((c) => c.type === "identifier");
-    name ??= node.children.find((c) => /^variable_(list|declaration)$/.test(c.type))?.children[0];
+    name ??= childOf(node, "identifier");
+    name ??= childOf(node, "variable_list", "variable_declaration")?.children[0];
     for (let inner = child(node, "declarator"); inner; inner = child(inner, "declarator")) name = inner;
-    if (/_specifier$/.test(node.type)) return undefined;
+    if (/_specifier$/.test(node.type)) return [];
     // C++ wraps some names, as in `int &x`.
     while (
       name &&
@@ -121,150 +97,229 @@ function nameOf(node: Node): string[] | undefined {
       !/^(qualified_identifier|dot_index_expression)$/.test(name.type)
     )
       name = name.children.at(-1);
+    if (name) found = [name];
   }
-  if (/_specifier$/.test(node.type) && !child(node, "body")) return undefined; // only mentions the type
-  const parts = text(name)
-    .replaceAll(" ", "")
-    .split(/::|[.:]/)
-    .filter(Boolean);
-  if (parts.length === 0 || !parts.every((part) => NAME.test(part))) return undefined;
   const receiver = node.type === "method_declaration" ? child(node, "receiver") : undefined;
-  if (receiver) {
-    const type = Array.from(leaves(receiver)).find((leaf) => leaf.type === "type_identifier");
-    if (type) parts.unshift(type.text);
-  }
-  return parts;
+  const owner = receiver && Array.from(leaves(receiver)).find((leaf) => leaf.type === "type_identifier");
+  return found.flatMap((name) => {
+    const path = text(name)
+      .replaceAll(" ", "")
+      .split(/::|[.:]/)
+      .filter(Boolean);
+    if (path.length === 0 || !path.every((part) => NAME.test(part))) return [];
+    return [{ path: owner ? [owner.text, ...path] : path, leaves: [...leaves(name)] }];
+  });
 }
 
-/** The part of a definition its users do not depend on. */
-function bodyOf(node: Node, role: Role): Node | undefined {
+/** The part of a definition that is not its signature. */
+export function bodyOf(node: Node, role: Role): Node | undefined {
   if (role === "callable")
     return (
       child(node, "body") ??
-      node.children.find((c) => c.type === "function_body") ??
-      node.children.find((c) => c.type === "procedure")?.children.find((c) => c.type === "block")
+      childOf(node, "function_body") ??
+      childOf(childOf(node, "procedure"), "block") ??
+      undefined
     );
+  if (role === "type") {
+    const value = childOf(node, ...TYPE_VALUES) ?? child(node, "value", "type");
+    return (
+      child(node, "body") ??
+      childOf(node, "class_body", "enum_class_body") ??
+      (value && MEMBERS.has(value.type) ? value : undefined)
+    );
+  }
   if (role !== "value") return undefined;
+  // What a C# property does when it is read or written.
+  if (child(node, "accessors")) return child(node, "accessors");
   const equals = node.children.findIndex((c) => c.text === "=");
   const value =
     child(node, "value", "right") ??
-    node.children.find((c) => c.type === "expression_list") ??
+    childOf(node, "expression_list") ??
     (equals < 0 ? undefined : node.children[equals + 1]);
   const only = value?.type === "expression_list" && value.children.length === 1 ? value.children[0] : value;
   return only && FUNCTION_VALUES.has(only.type) ? child(only, "body") : only;
 }
 
-const LOCAL_FIELDS = ["name", "pattern", "left", "declarator"];
-const LOCAL_PARENTS =
-  /^(variable_declarator|let_declaration|assignment|short_var_declaration|init_declarator|.*parameter(_declaration)?)$/;
+/** Values of a type's definition that list its members. */
+const MEMBERS: ReadonlySet<string> = new Set([
+  ...TYPE_VALUES,
+  "object_type",
+  "struct_type",
+  "interface_type",
+]);
 
-function scriptOnly(source: string): string {
-  const blank = (part: string) => part.replace(/[^\n]/g, " ");
-  let result = "";
-  let position = 0;
-  for (const match of source.matchAll(/(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi)) {
-    const start = match.index + (match[1]?.length ?? 0);
-    const end = start + (match[2]?.length ?? 0);
-    result += blank(source.slice(position, start)) + source.slice(start, end);
-    position = end;
+const isAbstract = (node: Node) =>
+  /_signature(_item)?$/.test(node.type) || Array.from(leaves(node)).some((leaf) => leaf.text === "abstract");
+
+/** Read from the syntax of a type. What a constructor asks for is added when it is found. */
+function needsOf(node: Node, family: string): Needs {
+  const body = bodyOf(node, "type");
+  // What is only there under some condition is not asked of everyone.
+  const members = (body?.children ?? []).filter((_, index, all) => {
+    for (let at = index - 1; all[at]?.type === "attribute_item"; at--)
+      if (/^#\[cfg\b/.test(compact(all[at]))) return false;
+    return true;
+  });
+  const required = (nodes: Node[]) =>
+    Object.fromEntries(
+      nodes.flatMap((member) =>
+        namesOf(member).map(({ path, leaves: own }) => [
+          path.join("."),
+          contractOf(
+            member,
+            family,
+            "callable",
+            new Set(own),
+            (inner) => inner === bodyOf(member, "callable"),
+          ),
+        ]),
+      ),
+    );
+  switch (node.type) {
+    case "class_definition": {
+      const fields = members.flatMap(({ children: [field] }) =>
+        field?.type === "assignment" && child(field, "type") ? [field] : [],
+      );
+      const isRecord = /@ (\w+ \. )?dataclass\b/.test(node.parent ? text(node.parent.children[0]) : "");
+      // A parent's fields come first, and fields can be left out of the constructor.
+      const isKnown =
+        isRecord && !child(node, "superclasses") && !/\b(field|KW_ONLY|ClassVar)\b/.test(text(body));
+      return isKnown ? { ...NOTHING, construct: fieldsOf(fields) } : NOTHING;
+    }
+    case "struct_item":
+      return { ...NOTHING, construct: contentsOf(body) };
+    case "enum_item":
+      return {
+        ...NOTHING,
+        match: members.flatMap((m) => (m.type === "enum_variant" ? [text(child(m, "name"))] : [])),
+      };
+    case "trait_item":
+      return { ...NOTHING, implement: required(members.filter((m) => m.type === "function_signature_item")) };
+    case "variable_declaration": // Zig
+      return { ...NOTHING, construct: fieldsOf(members.filter((m) => m.type === "container_field")) };
   }
-  return result + blank(source.slice(position));
+  if (family === "script") {
+    const missing = members.filter((m) => isAbstract(m) && !childOf(m, "?"));
+    const isShape = body?.type === "object_type" || body?.type === "interface_body";
+    const fields = members
+      .filter(isAbstract)
+      .map((m) => ({ name: text(child(m, "name")), isOptional: childOf(m, "?") !== undefined }));
+    const parameters = fields.map((field) => ({ ...field, type: "", isRest: false, isNamed: true }));
+    // Others it extends ask for more.
+    const construct =
+      isShape && !childOf(node, "extends_type_clause") ? { ...fieldsOf([]), parameters } : undefined;
+    return { ...NOTHING, implement: required(missing), construct };
+  }
+  const isInterface = node.type === "interface_declaration" || childOf(node, "interface") !== undefined;
+  const isMethod = (m: Node) => /^(method|function)_declaration$/.test(m.type);
+  const implement = members.filter(
+    (m) => isMethod(m) && (isInterface ? !bodyOf(m, "callable") : isAbstract(m) && !bodyOf(m, "callable")),
+  );
+  const list = childOf(node, "primary_constructor", "parameter_list", "formal_parameters");
+  const hasOthers = members.some((m) => m.type === "secondary_constructor");
+  return {
+    ...NOTHING,
+    construct: hasOthers ? undefined : parametersIn(list),
+    implement: required(implement),
+  };
 }
 
-const CACHED_FILES = 1_000;
-const cache = new Map<string, Promise<FileFacts>>();
+const CACHED_FILES = 2_000;
+const cache = new Map<string, FileFacts>();
 
 /** Running work is compared repeatedly while few of its files change, so results are kept. */
-export function readFacts(source: string, language: Language): Promise<FileFacts> {
+export async function readFacts(source: string, language: Language): Promise<FileFacts> {
   const id = `${language.grammar}:${createHash("sha256").update(source).digest("base64")}`;
-  const facts = cache.get(id) ?? parseFacts(source, language);
+  let facts = cache.get(id);
+  if (!facts) {
+    await loadGrammar(language.grammar);
+    const { symbols, mentions } = analyse(source, language);
+    facts = { symbols, mentions };
+  }
   cache.delete(id);
   cache.set(id, facts);
-  facts.catch(() => cache.delete(id));
   const [oldest] = cache.keys();
   if (cache.size > CACHED_FILES && oldest) cache.delete(oldest);
   return facts;
 }
 
-async function parseFacts(source: string, language: Language): Promise<FileFacts> {
+/** Its grammar must be loaded. */
+export function analyse(source: string, language: Language): Analysis {
   const symbols = new Map<string, FileSymbol>();
-  const uses = new Map<string, Map<string, number>>();
-  const locals = new Set<string>();
-  const facts = { symbols, uses, locals };
-  if (!source.trim()) return facts;
+  const nodes = new Map<string, Node>();
+  const names = new Map<Node, string>();
+  const defining = new Set<Node>();
+  const mentions = new Map<string, number>();
+  const root = parse(language.embedded ? scriptOnly(source) : source, language.grammar);
 
-  const parser = await parserFor(language.grammar);
-  const tree = parser.parse(language.embedded ? scriptOnly(source) : source);
-  if (!tree) return facts;
-  const cursor = tree.walk();
-  const root = copy(cursor);
-  cursor.delete();
-  tree.delete();
-
-  const definitions = new Map<Node, string>();
   const wrapped = new Set<Node>(); // definitions with the syntax around them
-  const definedNames = new Set<Node>();
-
-  const define = (node: Node, role: Role, path: string[]) => {
+  const pending: (() => void)[] = [];
+  const define = (node: Node, role: Role, path: string[], own: ReadonlySet<Node>) => {
     let outer = node;
-    while (outer.parent && WRAPPERS.has(outer.parent.type) && !definitions.has(outer.parent))
-      outer = outer.parent;
+    while (outer.parent && WRAPPERS.has(outer.parent.type) && !names.has(outer.parent)) outer = outer.parent;
     wrapped.add(outer);
     const name = path.join(".");
     const body = bodyOf(node, role);
     pending.push(() => {
       const other = (inner: Node) =>
-        (inner !== node && inner !== outer && (definitions.has(inner) || wrapped.has(inner))) ||
-        isDocstring(inner);
-      const signature = text(outer, (inner) => inner === body || other(inner));
-      const existing = symbols.get(name); // overloads and reopened types share a name
+        (inner !== node && inner !== outer && (names.has(inner) || wrapped.has(inner))) || isDocstring(inner);
+      const skip = (inner: Node) => inner === body || other(inner);
+      const signature = text(outer, skip);
+      // Its type may be written once for several names.
+      const contract = contractOf(outer, language.family, role, own, skip);
+      const part = { signature, body: text(body, other) };
+      const needs = role === "type" ? needsOf(node, language.family) : NOTHING;
+      const before = symbols.get(name);
+      if (before) nodes.delete(name);
+      else nodes.set(name, node);
+      const join = (a: string | undefined, b: string) => (a === undefined ? b : `${a}\n${b}`);
       symbols.set(name, {
         name,
         short: path.at(-1) ?? name,
-        owner: path.at(-2)?.split(" ").at(-1),
-        signature: existing ? `${existing.signature}\n${signature}` : signature,
-        body: `${existing?.body ?? ""}\n${text(body, other)}`,
+        role,
+        signature: join(before?.signature, part.signature),
+        body: join(before?.body, part.body),
+        contract: before?.contract ?? contract,
+        needs: before?.needs ?? needs,
+        parts: [...(before?.parts ?? []), `${part.signature}\n${part.body}`],
       });
     });
   };
-  const pending: (() => void)[] = [];
 
   const visit = (node: Node, path: string[]) => {
     let role = Object.hasOwn(language.symbols, node.type) ? language.symbols[node.type] : undefined;
     if (role === "value" && node.children.some((c) => TYPE_VALUES.has(c.type))) role = "type";
-    const name = role && nameOf(node);
+    // C and C++ declare functions like variables.
+    if (role === "value" && child(node, "declarator")?.type === "function_declarator") role = "callable";
+    if (node.type === "class_parameter" && !childOf(node, "val", "var")) role = undefined;
     let inside = path;
-    if (role && name) {
-      inside = [...path, ...name];
-      if (role !== "scope") {
-        definitions.set(node, inside.join("."));
-        define(node, role, inside);
-        const own = child(node, "name", "property", "left", "declarator");
-        if (own) for (const leaf of leaves(own)) definedNames.add(leaf);
-      }
-      if (role === "callable") return;
+    for (const name of role ? namesOf(node) : []) {
+      inside = [...path, ...name.path];
+      if (!role || role === "scope") continue;
+      names.set(node, inside.join("."));
+      define(node, role, inside, new Set(name.leaves));
+      for (const leaf of name.leaves) defining.add(leaf);
     }
-    if (FUNCTION_VALUES.has(node.type)) return;
+    if ((role === "callable" && inside !== path) || FUNCTION_VALUES.has(node.type)) return;
     for (const inner of node.children) visit(inner, inside);
   };
   visit(root, []);
   for (const finish of pending) finish();
 
-  const collect = (node: Node, enclosing: string) => {
-    const symbol = definitions.get(node) ?? enclosing;
-    if (node.children.length === 0) {
-      const { type, field, parent } = node;
-      if (definedNames.has(node) || !/(identifier|^constant|^name|^word|pattern)$/.test(type)) return;
-      if (field && LOCAL_FIELDS.includes(field) && parent && LOCAL_PARENTS.test(parent.type))
-        locals.add(node.text);
-      else {
-        const counts = uses.get(node.text) ?? new Map<string, number>();
-        counts.set(symbol, (counts.get(symbol) ?? 0) + 1);
-        uses.set(node.text, counts);
-      }
-    }
-    for (const inner of node.children) collect(inner, symbol);
-  };
-  collect(root, "");
-  return facts;
+  for (const [name, symbol] of symbols) {
+    if (symbol.role !== "type") continue;
+    const maker = [...CONSTRUCTORS, symbol.short]
+      .map((short) => symbols.get(`${name}.${short}`))
+      .find((found) => found?.role === "callable");
+    if (!maker) continue;
+    // With several to choose from, which one a use calls is not known.
+    const isOnly = maker.parts.length === 1 && !symbol.needs.construct?.parameters?.length;
+    const construct = isOnly || language.family === "python" ? maker.contract : undefined;
+    symbols.set(name, { ...symbol, needs: { ...symbol.needs, construct } });
+  }
+  for (const leaf of leaves(root)) {
+    if (IDENTIFIER.test(leaf.type) && !defining.has(leaf))
+      mentions.set(leaf.text, (mentions.get(leaf.text) ?? 0) + 1);
+  }
+  return { symbols, nodes, names, defining, mentions, root };
 }

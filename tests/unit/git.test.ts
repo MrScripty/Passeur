@@ -149,9 +149,9 @@ test("conflicts name their paths and clean merges name none", async (t) => {
   const { repository, worktree, root } = await setup(t);
   const theirs = commit(worktree, { "a.txt": "theirs\n", "d.txt": "d\n" });
   const ours = commit(root, { "a.txt": "ours\n" });
-  assert.deepEqual(await git.mergeConflicts(repository.id, ours, theirs), ["a.txt"]);
+  assert.deepEqual((await git.mergeTrees(repository.id, ours, theirs)).conflicts, ["a.txt"]);
   const clean = commit(root, { "a.txt": "one\n" });
-  assert.deepEqual(await git.mergeConflicts(repository.id, clean, theirs), []);
+  assert.deepEqual((await git.mergeTrees(repository.id, clean, theirs)).conflicts, []);
 });
 
 test("file reads leave out binary and oversized files", async (t) => {

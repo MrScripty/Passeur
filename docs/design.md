@@ -55,6 +55,24 @@ carry their task's ID in their environment. Any process that uses Passeur settle
 `lost`, after stopping what was left. If something will not stop, the task says so. A process that both clears its
 environment and detaches from its parent before a stop is not found.
 
+**A warning is proven or not given.** `overlap/broken` looks at the uses one side added, and resolves each in the base,
+in that side's commit and in the merged tree. It warns if the use led to a symbol that the other side changed and, once
+merged, leads to nothing or to a definition it does not fit. A lookup has three answers: found, certainly gone, or
+unknown. Only the first two can lead to a warning. Whatever a language's rules do not recognise is unknown, including a
+position in the syntax where a name might be defined, so a gap in the rules costs a warning rather than inventing one.
+
+Whether a use still fits is decided in `overlap/contract` from what the use shows, as it reads in the merged file:
+how many arguments it gives and which it names, which fields it writes, which member it takes from the result. Two
+types that are written differently prove nothing, since languages convert, infer and alias them. As a last check the
+other side's own code is taken to work: if it uses the symbol in a way that would be called broken, there is no
+warning.
+
+**Two resolvers.** TypeScript, JavaScript, Svelte and Vue are resolved by the TypeScript compiler, reading files from Git
+instead of the disk. That is why `typescript` is a runtime dependency: inferring types is most of what those languages
+need, and nothing smaller does it. It is loaded only when needed. For the other languages the choice was between their
+own language servers, which need toolchains and a checkout that builds, and rules over the syntax already parsed. The
+rules in `overlap/rules/` need neither, at the price of more unknowns.
+
 **Warnings never affect outcomes.** A failed comparison is recorded in `warnings_incomplete`.
 
 ## Adding things
@@ -63,8 +81,10 @@ environment and detaches from its parent before a stop is not found.
   that runs one prompt without a terminal, prints JSON events and resumes a session. If it does not confine itself, use
   `src/sandbox.ts`. Cover it with
   [`agentContract`](../tests/support/agent-contract.ts), which runs the real program against a fake model.
-- **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`. A grammar
-  that `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
+- **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`. How its
+  names and imports work goes in [`src/overlap/rules/`](../src/overlap/rules), with tests in `tests/overlap/references`
+  that cover what must stay silent as well as what must not. Without rules it gets no `changed-dependency` warnings. A
+  grammar that `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
 - **A database column:** raise `SCHEMA_VERSION` in `src/store.ts` and migrate from the previous version.
 
 ## Why version 1 was replaced

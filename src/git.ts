@@ -270,6 +270,15 @@ export async function changedFiles(repo: string, from: string, to: string): Prom
   });
 }
 
+/** Regular files of a commit or tree. */
+export async function listFiles(repo: string, tree: string): Promise<{ path: string; blob: string }[]> {
+  return splitZ(await git(repo, ["ls-tree", "-r", "-z", tree])).flatMap((entry) => {
+    const tab = entry.indexOf("\t");
+    const [mode = "", , blob = ""] = entry.slice(0, tab).split(" ");
+    return mode.startsWith("100") ? [{ path: entry.slice(tab + 1), blob }] : [];
+  });
+}
+
 export async function countCommits(repo: string, from: string, to: string): Promise<number> {
   return Number(await git(repo, ["rev-list", "--count", `${from}..${to}`]));
 }
@@ -279,13 +288,17 @@ export async function mergeBase(repo: string, a: string, b: string): Promise<str
   return code === 0 ? stdout.trim() : undefined;
 }
 
-/** Paths that would conflict if the two commits were merged. */
-export async function mergeConflicts(repo: string, a: string, b: string): Promise<string[]> {
+/** The tree a merge of the two commits gives, and the paths Git could not merge in it. */
+export async function mergeTrees(
+  repo: string,
+  a: string,
+  b: string,
+): Promise<{ tree: string; conflicts: string[] }> {
   const args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", a, b];
   const { code, stdout, stderr } = await run(repo, args);
-  if (code === 0) return [];
-  if (code !== 1) throw new PasseurError("unavailable", `git merge-tree: ${stderr.trim()}`);
-  return splitZ(stdout).slice(1);
+  if (code !== 0 && code !== 1) throw new PasseurError("unavailable", `git merge-tree: ${stderr.trim()}`);
+  const [tree = "", ...conflicts] = splitZ(stdout);
+  return { tree, conflicts };
 }
 
 function catFile(repo: string, mode: string, specs: readonly string[]): Promise<Buffer> {

@@ -6,7 +6,7 @@
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
 | Current phase | Extension, requested on 2026-12-23: more agents, and warnings without false positives |
-| Next slice | M9 |
+| Next slice | None. A8 and A10 need the maintainer. |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -42,7 +42,8 @@ prompts nobody could answer, and services refusing clients from another build.
 6. **Collisions come from Git trees and symbols.** Runners snapshot running work and compare it with other
    tasks and the target branch: `git merge-tree` for textual conflicts, Tree-sitter for changes to the same
    symbol and for new code using a symbol another task changed. Parsers are WASM; other file types fall
-   back to file-level overlap.
+   back to file-level overlap. A use is followed through imports and types to its definition, in the merged
+   files too, and what cannot be proven is left out: a wrong warning costs trust in all of them.
 7. **Six tools:** submit, wait, respond, cancel, result, finalize.
 8. **Version 1 state is left alone.** Version 2 uses its own directories. It neither reads nor deletes
    version 1 tasks, worktrees or configuration; version 1 stays available at `46863a2`.
@@ -60,7 +61,8 @@ prompts nobody could answer, and services refusing clients from another build.
 - **Necessary interleaving.** Stopping an agent's processes must precede the final snapshot. The runner
   holds that ordering, and recovery of a dead runner reuses the same function.
 - **What callers know.** Task IDs, states, and a branch to merge. Not processes, sessions or worktrees.
-- **Representative changes.** A new agent touches `agents`. A new language touches one table in `overlap`.
+- **Representative changes.** A new agent touches `agents`. A new language touches one table in `overlap`
+  and one file of rules.
   A new tool touches `operations` and `mcp`. A storage change touches `store`.
 - **Independence.** `overlap` works on two commits and knows nothing of tasks. A failure there is recorded
   and never affects a task's outcome.
@@ -77,6 +79,7 @@ prompts nobody could answer, and services refusing clients from another build.
 | A3 | Cancel leaves no agent process running; a killed runner is reported and its work kept | system | simulated agent | passed: `tests/system/{stopping,recovery}.test.ts` |
 | A4 | Uncommitted, committed and malformed-message work is always returned as a commit | system | simulated agent | passed: `tests/system/results.test.ts` |
 | A5 | Semantic collisions that `git merge-tree` accepts are reported for every supported language | integration | not-applicable | passed: `tests/overlap` |
+| A11 | A name is only taken for the definition it refers to | integration | representative | see [resolution evidence](issues.md#i3) |
 | A6 | Every agent program starts, confines commands and editing tools, finishes, fails and resumes as `agents` expects | contract | installed CLIs, no account | passed: `npm run test:agents`, codex-cli 0.179.0, Claude Code 2.1.357, Muse Code 1.5.4 and OpenCode 2.4.4 |
 | A7 | The packed package installs and serves MCP | release-artifact | representative | passed: `npm run test:package` |
 | A8 | Real tasks finish and produce the requested commit, for each agent with an account | user-workflow | required-real, needs the maintainer's accounts | pending |
@@ -95,7 +98,7 @@ prompts nobody could answer, and services refusing clients from another build.
 | M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Done` |
 | M7 | Claude Code, OpenCode and Pumas Library | `src/agents/`, `src/agents.ts`, `src/sandbox.ts`, `src/config.ts` | `Done` |
 | M8 | Kotlin, Lua, Odin and Zig | `grammars/`, `src/overlap/` | `Done` |
-| M9 | Warnings follow imports and never guess | `src/overlap/` | `Planned` |
+| M9 | Warnings follow imports and never guess | `src/overlap/` | `Done` |
 
 Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
 
