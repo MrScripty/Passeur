@@ -274,7 +274,7 @@ export class Store {
     );
   }
 
-  /** Starts another turn of a settled task. */
+  /** Starts another turn of a settled task. An agent that never got a session needs the original request again. */
   requeue(id: string, prompt: string): Task {
     return this.#transaction(() => {
       const task = this.get(id);
