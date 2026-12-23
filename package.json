@@ -25,7 +25,7 @@
     "prepack": "npm run build",
     "check": "biome check . && tsc",
     "format": "biome check --write .",
-    "test": "node --test 'tests/unit/**/*.test.ts' 'tests/system/**/*.test.ts'",
+    "test": "node --test 'tests/unit/**/*.test.ts' 'tests/overlap/**/*.test.ts' 'tests/system/**/*.test.ts'",
     "test:package": "node --test 'tests/package/**/*.test.ts'",
     "test:agents": "node --test 'tests/agents/**/*.test.ts'"
   },

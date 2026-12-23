@@ -140,11 +140,13 @@ test("conflicts name their paths and clean merges name none", async (t) => {
   assert.deepEqual(await git.mergeConflicts(repository.id, clean, theirs), []);
 });
 
-test("file reads refuse binary, oversized and absent files", async (t) => {
+test("file reads leave out binary and oversized files", async (t) => {
   const { repository, root } = await setup(t);
   const head = commit(root, { bin: "a\0b", big: "x".repeat(100), ok: "text\n" });
-  assert.equal(await git.readText(repository.id, head, "ok", 50), "text\n");
-  for (const path of ["bin", "big", "missing"]) {
-    assert.equal(await git.readText(repository.id, head, path, 50), undefined);
-  }
+  const texts = await git.readTexts(
+    repository.id,
+    ["ok", "bin", "missing", "big", "ok"].map((path) => `${head}:${path}`),
+    50,
+  );
+  assert.deepEqual(Object.fromEntries(texts), { [`${head}:ok`]: "text\n", [`${head}:missing`]: "" });
 });
