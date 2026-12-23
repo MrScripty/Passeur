@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { adapters, agentEnvironment, firstPrompt } from "./agents.ts";
-import { type Config, loadConfig, programOf } from "./config.ts";
+import { adapters, agentEnvironment, firstPrompt, programOf } from "./agents.ts";
+import { type Config, loadConfig } from "./config.ts";
 import * as git from "./git.ts";
 import { refreshOverlaps } from "./overlap/refresh.ts";
 import { paths, privateDirectory } from "./paths.ts";
@@ -54,7 +54,8 @@ async function runAgent(store: Store, task: Task, config: Config, watch: () => v
   if (!agent) return { outcome: "failed", message: `Agent "${task.agent}" is no longer configured.` };
   const adapter = adapters[agent.type];
   const graceMs = config.stop_grace_seconds * 1_000;
-  const file = join(privateDirectory(paths.logs(task.id)), `turn-${task.turn}`);
+  const directory = privateDirectory(paths.logs(task.id));
+  const file = join(directory, `turn-${task.turn}`);
   await writeFile(`${file}.prompt`, task.session ? task.prompt : firstPrompt(task.mode, task.prompt), {
     mode: 0o600,
   });
@@ -68,11 +69,13 @@ async function runAgent(store: Store, task: Task, config: Config, watch: () => v
       worktree: task.worktree,
       mode: task.mode,
       promptFile: `${file}.prompt`,
+      directory,
       session: task.session,
     };
-    const child = spawn(programOf(agent), adapter.args(turn, agent), {
+    const { program = programOf(agent), args, env } = await adapter.launch(turn, agent);
+    const child = spawn(program, args, {
       cwd: task.worktree,
-      env: { ...agentEnvironment(agent), [TASK_VARIABLE]: task.id },
+      env: { ...agentEnvironment(agent), ...env, [TASK_VARIABLE]: task.id },
       detached: true,
       stdio: [input.fd, "pipe", errors.fd],
     });
@@ -101,7 +104,10 @@ async function runAgent(store: Store, task: Task, config: Config, watch: () => v
         if (event.kind === "session") {
           if (!task.session) store.progress(task.id, SELF, { session: event.id });
         } else if (event.kind === "message") message = event.text.slice(0, MAX_MESSAGE);
-        else {
+        else if (event.kind === "working") {
+          end = undefined;
+          endedAt = 0;
+        } else {
           end = event;
           endedAt = Date.now();
         }

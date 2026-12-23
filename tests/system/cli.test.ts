@@ -18,7 +18,7 @@ test("doctor names what is wrong and list shows open tasks", async (t) => {
   writeFileSync(paths.config(), '{"agents": {"x": {"type": "codex", "program": "/nonexistent"}}}');
   const { status, stdout, stderr } = passeur("doctor");
   assert.equal(status, 1);
-  assert.match(stdout, /ok +git.*FAIL +agents +no configured agent is installed/s);
+  assert.match(stdout, /ok +git.*FAIL +agents +no configured agent can run/s);
   assert.equal(stderr, "");
   assert.equal(passeur("nonsense").status, 2);
 });

@@ -5,18 +5,28 @@ import { z } from "zod";
 import { PasseurError } from "./errors.ts";
 import { paths } from "./paths.ts";
 
-const agentSchema = z.strictObject({
-  type: z.enum(["codex", "muse"]),
-  /** Program to run, when it is not the type's usual name on PATH. */
-  program: z.string().min(1).optional(),
-  model: z.string().min(1).optional(),
-  /** Whether commands the agent runs may use the network. */
-  network: z.boolean().default(false),
-  /** Extra arguments for the agent program. */
-  args: z.array(z.string()).default([]),
-  /** Names of additional environment variables the agent may see. */
-  env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
-});
+export const AGENT_TYPES = ["codex", "claude", "muse", "opencode", "pumas"] as const;
+
+const agentSchema = z
+  .strictObject({
+    type: z.enum(AGENT_TYPES),
+    /** Program to run, when it is not the type's usual name on PATH. */
+    program: z.string().min(1).optional(),
+    model: z.string().min(1).optional(),
+    /** Whether commands the agent runs may use the network. */
+    network: z.boolean().default(false),
+    /** Extra arguments for the agent program. */
+    args: z.array(z.string()).default([]),
+    /** Names of additional environment variables the agent may see. */
+    env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
+    /** For pumas: the library's folder, when several are open. */
+    library: z.string().min(1).optional(),
+    /** For pumas: path of `pumas-rpc`, when it is neither on PATH nor from the desktop package. */
+    pumas_rpc: z.string().min(1).optional(),
+  })
+  .refine(({ type, library, pumas_rpc }) => type === "pumas" || !(library || pumas_rpc), {
+    message: "library and pumas_rpc are only for agents of type pumas",
+  });
 
 const configSchema = z
   .strictObject({
@@ -28,7 +38,7 @@ const configSchema = z
     default_agent: z.string().optional(),
     agents: z
       .record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/), agentSchema)
-      .default({ codex: agentSchema.parse({ type: "codex" }), muse: agentSchema.parse({ type: "muse" }) }),
+      .default(() => Object.fromEntries(AGENT_TYPES.map((type) => [type, agentSchema.parse({ type })]))),
   })
   .refine((config) => !config.default_agent || config.default_agent in config.agents, {
     message: "default_agent must name one of the agents",
@@ -67,20 +77,4 @@ export async function locate(program: string): Promise<string | undefined> {
     if (runnable) return candidate;
   }
   return undefined;
-}
-
-export const programOf = (agent: AgentConfig): string => agent.program ?? agent.type;
-
-/** The agent to use, or an error the caller can act on. */
-export async function chooseAgent(config: Config, name?: string): Promise<string> {
-  const names = name ? [name] : config.default_agent ? [config.default_agent] : Object.keys(config.agents);
-  for (const candidate of names) {
-    const agent = config.agents[candidate];
-    if (!agent) {
-      const known = Object.keys(config.agents).join(", ");
-      throw new PasseurError("invalid", `No agent "${candidate}"; configured agents: ${known}`);
-    }
-    if (await locate(programOf(agent))) return candidate;
-  }
-  throw new PasseurError("unavailable", `Not installed or not on PATH: ${names.join(", ")}`);
 }

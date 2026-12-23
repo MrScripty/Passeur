@@ -6,7 +6,7 @@
 caller ── passeur mcp ──┐
                         ├── passeur.db ── tasks, queue, warnings
 runner (one per turn) ──┘
-   └── codex exec / muse exec, in the task's worktree
+   └── the agent's program, in the task's worktree
 ```
 
 There is no service. `submit` adds a worktree and a row, and starts a detached runner. The runner waits for a
@@ -21,7 +21,8 @@ queues another turn from any state except the first two and `closed`.
 | `store` | Durable state and every transition |
 | `git` | Worktrees, snapshots and whether work is integrated |
 | `processes` | Process identity and stopping |
-| `agents` | Each program's arguments and events |
+| `agents`, `agents/` | Which agents exist; each program's arguments and events |
+| `sandbox` | Confining an agent that has no sandbox |
 | `runner` | One turn from slot to commit, and recovery |
 | `overlap/` | Comparing two commits |
 | `operations` | What callers may do |
@@ -34,6 +35,13 @@ are gone. Its last message is passed on, never parsed: whatever it says, the fil
 
 **Passeur commits.** Codex's sandbox denies writes to a linked worktree's Git directory, and Muse's masks some
 paths so that `git add --all` fails. Neither has to work for the result to be a commit.
+
+**Every agent is confined, commands and editing tools alike.** An agent with its own sandbox uses it, and must refuse to
+start without it. OpenCode has none, so it runs in two: the program in one that can write the worktree and its own data
+and reach its model, its shell in another without that data or the network.
+
+**Pumas Library is asked every turn.** `pumas-rpc` names the running library, and its answer identifies that exact
+instance on every request, so a restarted library refuses instead of answering for another. Passeur never starts it.
 
 **The worktree is not trusted.** A worker can replace its `.git` file, so Git's directory is always derived from the
 repository, never read from the worktree, and hooks and file monitors are off.
@@ -51,8 +59,9 @@ environment and detaches from its parent before a stop is not found.
 
 ## Adding things
 
-- **An agent:** add an adapter in [`src/agents.ts`](../src/agents.ts) and its type in `src/config.ts`. It needs a program
-  that runs one prompt without a terminal, prints JSON events, resumes a session and confines writes. Cover it with
+- **An agent:** add an adapter in [`src/agents/`](../src/agents) and its type in `src/config.ts`. It needs a program
+  that runs one prompt without a terminal, prints JSON events and resumes a session. If it does not confine itself, use
+  `src/sandbox.ts`. Cover it with
   [`agentContract`](../tests/support/agent-contract.ts), which runs the real program against a fake model.
 - **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`.
 - **A database column:** raise `SCHEMA_VERSION` in `src/store.ts` and migrate from the previous version.

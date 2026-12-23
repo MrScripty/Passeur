@@ -5,8 +5,8 @@
 | Status | `Active` |
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
-| Current phase | Acceptance |
-| Next slice | A8. It uses the maintainer's agent accounts, so it needs their go-ahead. |
+| Current phase | Extension, requested on 2026-12-23: more agents, and warnings without false positives |
+| Next slice | M8 |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -35,8 +35,8 @@ prompts nobody could answer, and services refusing clients from another build.
 3. **Passeur commits, workers do not.** Codex's sandbox denies writes to a linked worktree's Git
    directory (observed on 0.179.0), and Passeur needs snapshots of running work anyway. Repository hooks
    do not run on these commits; they gate integration, where the caller works.
-4. **Policy is fixed at submission.** The agent's own sandbox confines it, and anything needing approval
-   is refused rather than asked.
+4. **Policy is fixed at submission.** The agent's own sandbox confines it, or Passeur's if it has none
+   (OpenCode, observed on 2.4.4), and anything needing approval is refused rather than asked.
 5. **A dead runner is visible.** Processes are identified by PID and start time, and every agent process
    carries its task ID in its environment, so leftovers can be found and stopped.
 6. **Collisions come from Git trees and symbols.** Runners snapshot running work and compare it with other
@@ -46,6 +46,10 @@ prompts nobody could answer, and services refusing clients from another build.
 7. **Six tools:** submit, wait, respond, cancel, result, finalize.
 8. **Version 1 state is left alone.** Version 2 uses its own directories. It neither reads nor deletes
    version 1 tasks, worktrees or configuration; version 1 stays available at `46863a2`.
+
+9. **Pumas Library is a source of models, not an agent.** It serves an OpenAI chat endpoint, which OpenCode
+   speaks and Codex, Claude Code and Muse do not. The `pumas` agent is OpenCode with a provider Passeur
+   finds through `pumas-rpc`, checked against the 0.9.0 contract.
 
 ## Composed-design review: applicable
 
@@ -73,9 +77,11 @@ prompts nobody could answer, and services refusing clients from another build.
 | A3 | Cancel leaves no agent process running; a killed runner is reported and its work kept | system | simulated agent | passed: `tests/system/{stopping,recovery}.test.ts` |
 | A4 | Uncommitted, committed and malformed-message work is always returned as a commit | system | simulated agent | passed: `tests/system/results.test.ts` |
 | A5 | Semantic collisions that `git merge-tree` accepts are reported for every supported language | integration | not-applicable | passed: `tests/overlap` |
-| A6 | Codex and Muse CLIs start, confine writes, finish and resume as `agents` expects | contract | installed CLIs, no account | passed: `npm run test:agents`, codex-cli 0.179.0 and Muse Code 1.4.14 |
+| A6 | Every agent program starts, confines commands and editing tools, finishes, fails and resumes as `agents` expects | contract | installed CLIs, no account | passed: `npm run test:agents`, codex-cli 0.179.0, Claude Code 2.1.357, Muse Code 1.5.4 and OpenCode 2.4.4 |
 | A7 | The packed package installs and serves MCP | release-artifact | representative | passed: `npm run test:package` |
-| A8 | Real Codex and Muse tasks finish and produce the requested commit | user-workflow | required-real, needs the maintainer's accounts | pending |
+| A8 | Real tasks finish and produce the requested commit, for each agent with an account | user-workflow | required-real, needs the maintainer's accounts | pending |
+| A9 | The running Pumas Library and its model are found, or what is missing is named | contract | `pumas-rpc` 0.9.0 | passed without a loaded model, against the CI build of `f3b10746`; the rest in `tests/unit/pumas.test.ts` |
+| A10 | A task completes on a model Pumas Library serves | user-workflow | required-real, needs a loaded model | pending |
 
 ## Milestones
 
@@ -87,6 +93,8 @@ prompts nobody could answer, and services refusing clients from another build.
 | M4 | Collision warnings | `src/overlap/` | `Done` |
 | M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Done` |
 | M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Done` |
+| M7 | Claude Code, OpenCode and Pumas Library | `src/agents/`, `src/agents.ts`, `src/sandbox.ts`, `src/config.ts` | `Done` |
+| M8 | Warnings follow imports and never guess | `src/overlap/` | `Planned` |
 
 Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
 
