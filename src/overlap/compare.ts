@@ -5,38 +5,20 @@
 import { setImmediate } from "node:timers/promises";
 import * as git from "../git.ts";
 import type { OverlapFinding } from "../store.ts";
+import { brokenUses, type Change, key, type Side } from "./broken.ts";
 import { type Language, languageOf } from "./languages.ts";
-import { type FileFacts, type FileSymbol, readFacts } from "./symbols.ts";
+import { type FileSymbol, readFacts } from "./symbols.ts";
+import { Blobs } from "./tree.ts";
 
 const MAX_FILES = 400;
-const MAX_FILE_BYTES = 1_000_000;
+const MAX_FILE_BYTES = 3_000_000;
 const MAX_FINDINGS = 50;
 const CACHED_SIDES = 40;
 /** Prose that merges cleanly needs no warning. */
 const PROSE = /\.(md|mdx|rst|txt)$/i;
 
-type Change = Readonly<{
-  path: string;
-  language: Language;
-  before: FileSymbol | undefined;
-  after: FileSymbol | undefined;
-}>;
-type Use = Readonly<{ path: string; symbol: string; facts: FileFacts; words: string }>;
-
-/** What one side changed since the common ancestor. */
-type Side = Readonly<{
-  files: ReadonlySet<string>;
-  /** By path and symbol name. */
-  changes: ReadonlyMap<string, Change>;
-  /** Names used more than before, by language family and name. */
-  newUses: ReadonlyMap<string, readonly Use[]>;
-  /** Files whose symbols were not compared, and why. */
-  unread: ReadonlyMap<string, string>;
-}>;
-
 export type Comparison = Readonly<{ findings: OverlapFinding[]; note: string | null }>;
 
-const key = (...parts: string[]) => parts.join("\0");
 const isSame = (a: FileSymbol | undefined, b: FileSymbol | undefined) =>
   a?.signature === b?.signature && a?.body === b?.body;
 
@@ -59,7 +41,7 @@ function sideOf(repo: string, base: string, tip: string): Promise<Side> {
 async function computeSide(repo: string, base: string, tip: string): Promise<Side> {
   const changed = await git.changedFiles(repo, base, tip);
   const changes = new Map<string, Change>();
-  const newUses = new Map<string, Use[]>();
+  const mentions = new Map<string, string[]>();
   const unread = new Map<string, string>();
   const readable: [string, Language][] = [];
   for (const { path, added } of changed) {
@@ -82,102 +64,25 @@ async function computeSide(repo: string, base: string, tip: string): Promise<Sid
     }
     const [before, after] = [await readFacts(oldText, language), await readFacts(newText, language)];
     for (const name of new Set([...before.symbols.keys(), ...after.symbols.keys()])) {
-      const change = { path, language, before: before.symbols.get(name), after: after.symbols.get(name) };
-      if (!isSame(change.before, change.after)) changes.set(key(path, name), change);
+      const [old, now] = [before.symbols.get(name), after.symbols.get(name)];
+      const change = { path, family: language.family, before: old, after: now };
+      const asksSame = JSON.stringify(old?.needs) === JSON.stringify(now?.needs);
+      if (!isSame(old, now) || !asksSame) changes.set(key(path, name), change);
     }
-    const words = newText.toLowerCase().replaceAll("_", "");
-    for (const [name, counts] of after.uses) {
-      const old = before.uses.get(name);
-      const sum = (values: Iterable<number> = []) => [...values].reduce((total, value) => total + value, 0);
-      if (sum(counts.values()) <= sum(old?.values())) continue;
-      const symbol = [...counts].find(([where, count]) => count > (old?.get(where) ?? 0))?.[0] ?? "";
+    for (const [name, count] of after.mentions) {
+      if (count <= (before.mentions.get(name) ?? 0)) continue;
       const id = key(language.family, name);
-      newUses.set(id, [...(newUses.get(id) ?? []), { path, symbol, facts: after, words }]);
+      mentions.set(id, [...(mentions.get(id) ?? []), path]);
     }
   }
-  return { files: new Set(changed.map((file) => file.path)), changes, newUses, unread };
+  return { files: new Set(changed.map((file) => file.path)), changes, mentions, unread };
 }
 
-/** Undoes the spacing between tokens well enough to read. */
-const tidy = (tokens: string[]) =>
-  tokens
-    .join(" ")
-    .replace(/ (?=[),;:?\]>.]|\((?!.* =>)|[<[])/g, "")
-    .replace(/([([<.&@#]|::) /g, "$1");
-
-/** Shows what differs between two signatures, whole if they are short. */
-function difference(before: string, after: string): string {
-  const [old, now] = [before.split(/\s+/), after.split(/\s+/)];
-  let [start, end] = [0, 0];
-  while (start < Math.min(old.length, now.length) && old[start] === now[start]) start++;
-  while (end < Math.min(old.length, now.length) - start && old.at(-1 - end) === now.at(-1 - end)) end++;
-  const show = (tokens: string[]) => {
-    if (tokens.length <= 25) return `\`${tidy(tokens)}\``;
-    const [from, to] = [Math.max(0, start - 4), Math.min(tokens.length, tokens.length - end + 4)];
-    const middle = tidy(tokens.slice(from, Math.min(to, from + 40)));
-    return `\`${from > 0 ? "… " : ""}${middle}${to < tokens.length || to > from + 40 ? " …" : ""}\``;
-  };
-  return `${show(old)} → ${show(now)}`;
-}
-
-const directory = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
-
-/** Whether the language lets code in `user` use a symbol defined in another file. */
-function isVisible({ path, language, before }: Change, user: string): boolean {
-  const header = before?.signature.split(/[({=]/, 1)[0] ?? "";
-  if (/\bprivate\b/.test(header)) return false;
-  switch (language.family) {
-    case "rust": {
-      const signature = before?.signature ?? "";
-      if (/^(pub (?!\()|macro_rules)/.test(signature)) return true;
-      if (signature.startsWith("pub"))
-        return user.startsWith(path.slice(0, Math.max(0, path.lastIndexOf("src/"))));
-      const inTrait = signature.endsWith(";") || before?.name.includes(" for ");
-      return inTrait || user.startsWith(directory(path)); // otherwise private to its module and those inside it
-    }
-    case "go":
-      return /^\p{Lu}/u.test(before?.short ?? "") || directory(user) === directory(path);
-    case "cpp":
-      return !/^static\b/.test(header) || before?.owner !== undefined;
-    default:
-      return true;
-  }
-}
-
-/** Changes by `changer` to what other code relies on, where `user` has added code relying on it. */
-function brokenUses(changer: Side, user: Side, changerName: string, userName: string): OverlapFinding[] {
-  const findings: OverlapFinding[] = [];
-  for (const [id, change] of changer.changes) {
-    const { path, language, before, after } = change;
-    if (!before || before.signature === after?.signature || user.changes.has(id)) continue;
-    const uses = (user.newUses.get(key(language.family, before.short)) ?? []).filter((use) => {
-      if (use.path === path) return true;
-      if (!isVisible(change, use.path)) return false;
-      // Names are matched without resolving imports, so require some sign that this is the symbol meant.
-      if (before.owner) return use.words.includes(before.owner.toLowerCase().replaceAll("_", ""));
-      const shadowed = use.facts.locals.has(before.short) || use.facts.symbols.has(before.short);
-      return !shadowed;
-    });
-    if (uses.length === 0) continue;
-    const moved = [...changer.changes.values()].find(
-      (change) =>
-        !change.before && change.after?.name === before.name && change.language.family === language.family,
-    );
-    const what = after
-      ? `changes it: ${difference(before.signature, after.signature)}`
-      : moved
-        ? `moves it to ${moved.path}`
-        : "removes or renames it";
-    const places = uses.map((use) => (use.symbol ? `${use.path} (${use.symbol})` : use.path));
-    const where = [...new Set(places)].slice(0, 5).join(", ");
-    findings.push({
-      kind: "changed-dependency",
-      path,
-      symbol: before.name,
-      detail: `${changerName} ${what}. ${userName} adds code using that name in ${where}.`,
-    });
-  }
-  return findings;
+/** Whether two sides that both changed a symbol changed the same definition of it, if it has several. */
+function meet({ before, after }: Change, other: FileSymbol | undefined): boolean {
+  if (!before || before.parts.length < 2) return true;
+  const kept = (side: FileSymbol | undefined, part: string) => side?.parts.includes(part) ?? false;
+  return before.parts.some((part) => !kept(after, part) && !kept(other, part));
 }
 
 export async function compare(
@@ -188,16 +93,18 @@ export async function compare(
   const base = await git.mergeBase(repo, a.commit, b.commit);
   if (!base) return { findings: [], note: `${a.name} and ${b.name} have no common history` };
   if (base === a.commit || base === b.commit) return { findings: [], note: null };
-  const [left, right, conflicts] = await Promise.all([
+  const [left, right, { tree, conflicts }] = await Promise.all([
     sideOf(repo, base, a.commit),
     sideOf(repo, base, b.commit),
-    git.mergeConflicts(repo, a.commit, b.commit),
+    git.mergeTrees(repo, a.commit, b.commit),
   ]);
 
   const shared = new Map<string, string[]>();
   for (const [id, { path, before, after }] of left.changes) {
     const other = right.changes.get(id);
-    if (!other || isSame(after, other.after)) continue;
+    if (!other || isSame(after, other.after) || isSame(before, after) || isSame(before, other.after))
+      continue;
+    if (!meet({ path, before, after, family: other.family }, other.after)) continue;
     shared.set(path, [...(shared.get(path) ?? []), (after ?? before ?? other.after)?.name ?? ""]);
   }
   const findings: OverlapFinding[] = conflicts.map((path) => {
@@ -218,7 +125,31 @@ export async function compare(
       findings.push({ kind: "same-symbol", path, symbol, detail });
     }
   }
-  findings.push(...brokenUses(left, right, a.name, b.name), ...brokenUses(right, left, b.name, a.name));
+  const notes: string[] = [];
+  const blobs = new Blobs();
+  const commits = { base, merged: tree, conflicts: conflicting };
+  try {
+    findings.push(
+      ...(await brokenUses(
+        repo,
+        { ...commits, tip: b.commit, changer: a.commit },
+        left,
+        right,
+        { changer: a.name, user: b.name },
+        blobs,
+      )),
+      ...(await brokenUses(
+        repo,
+        { ...commits, tip: a.commit, changer: b.commit },
+        right,
+        left,
+        { changer: b.name, user: a.name },
+        blobs,
+      )),
+    );
+  } catch (error) {
+    notes.push(`changed dependencies were not checked: ${(error as Error).message}`);
+  }
   for (const path of left.files) {
     const compared = languageOf(path) && !left.unread.has(path) && !right.unread.has(path);
     if (compared || !right.files.has(path) || conflicting.has(path) || PROSE.test(path)) continue;
@@ -226,7 +157,7 @@ export async function compare(
     findings.push({ kind: "same-file", path, symbol: null, detail });
   }
 
-  const notes = [...left.unread, ...right.unread].slice(0, 3).map(([path, reason]) => `${path}: ${reason}`);
+  notes.push(...[...left.unread, ...right.unread].slice(0, 3).map(([path, reason]) => `${path}: ${reason}`));
   if (findings.length > MAX_FINDINGS)
     notes.push(`${findings.length - MAX_FINDINGS} more findings are not listed`);
   return { findings: findings.slice(0, MAX_FINDINGS), note: notes.join("; ") || null };

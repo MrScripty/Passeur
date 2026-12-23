@@ -17,7 +17,7 @@ const samples: [path: string, source: string, symbols: string][] = [
     `export class A<T> { x = 1; get(a: number): string { const no = 1; return "" } }
 export const f = (a) => { const no = 1; }; enum E { X } interface I { m(): void } type T = { a: 1 };
 namespace N { export function h() {} } const { no } = f; it("x", () => { const no = 1; });`,
-    "A A.get A.x E I N.h T f",
+    "A A.get A.x E I I.m N.h T T.a f",
   ],
   ["a.tsx", "export function View() { return <b>{x}</b>; }", "View"],
   ["a.js", "class A { x = 1; m() {} static s = () => 1 }\nfunction g() {}", "A A.m A.s A.x g"],
@@ -31,17 +31,17 @@ namespace N { export function h() {} } const { no } = f; it("x", () => { const n
     "a.rs",
     `impl<T> Foo for Bar<T> { fn m(&self) {} } impl Bar { const K: u8 = 1; fn n() { let no = 1; } }
 pub struct S { a: u8 } mod n { fn z() {} } macro_rules! mm { () => {} } trait Q { fn r(); } enum E { X }`,
-    "Bar.K Bar.n E Foo for Bar.m Q Q.r S mm n.z",
+    "Bar.K Bar.n E E.X Foo for Bar.m Q Q.r S S.a mm n.z",
   ],
   [
     "a.go",
     "package p\nfunc (r *T) M(a int) { no := 1 }\nfunc F() {}\ntype S struct { A int }\nconst K = 1\nvar V = 2",
-    "F K S T.M V",
+    "F K S S.A T.M V",
   ],
   [
     "A.java",
     "class A { int x; A() {} void m() { int no = 1; } enum E { X } } interface I { void z(); } record R(int a) {}",
-    "A A.A A.E A.m A.x I I.z R",
+    "A A.A A.E A.E.X A.m A.x I I.z R",
   ],
   [
     "a.cpp",
@@ -51,13 +51,13 @@ struct S {}; enum E { X }; template <class T> T g(T a) { return a; } using U = i
       " #define",
       "\n#define",
     ),
-    "A.q E K S U f g h n.A n.A.m n.A.p n.A.x",
+    "A.q E E.X K S U f g h n.A n.A.m n.A.p n.A.x",
   ],
   [
     "a.cs",
     `namespace N { class A { int x; public A() {} void M() { int no = 1; } int P { get; set; } } }
 interface I { void Z(); } record R(int a); struct S {} enum E { X }`,
-    "E I I.Z N.A N.A.A N.A.M N.A.P N.A.x R S",
+    "E E.X I I.Z N.A N.A.A N.A.M N.A.P N.A.x R S",
   ],
   [
     "a.rb",
@@ -83,7 +83,7 @@ object O { fun z() {} }
 enum class E { A, B }
 typealias T = Int
 fun Box.ext() = 1`,
-    "Box Box.make Box.p Box.size E O O.z T ext",
+    "Box Box.a Box.make Box.p Box.size E E.A E.B O O.z T ext",
   ],
   [
     "a.lua",
@@ -95,13 +95,13 @@ M.g = function(x) local no = 1 end\nreturn M`,
     "a.zig",
     `const S = struct { a: u8, pub fn size(self: *S) u8 { const no = 1; return no; } };
 const E = enum { x };\npub fn f() void {}\nvar g: u8 = 1;\ntest "t" { const no = 1; }`,
-    "E S S.size f g",
+    "E E.x S S.a S.size f g",
   ],
   [
     "a.odin",
     `package p\nBox :: struct { a: int }\nKind :: enum { A }\nK :: 1\ng : int = 1
 size :: proc(b: ^Box) -> int { no := 1; return no }\nU :: union { int }`,
-    "Box K Kind U g size",
+    "Box Box.a K Kind U g size",
   ],
   ["a.sh", "function f() { no=1; }\ng() { f x; }", "f g"],
 ];

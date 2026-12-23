@@ -59,23 +59,35 @@ You merge. Passeur never merges, pushes or runs your tests.
 | --- | --- |
 | `conflict` | Git cannot merge a file. Lists the functions and types both sides changed in it. |
 | `same-symbol` | Both changed the same function or type, in places Git merges cleanly. |
-| `changed-dependency` | One changed the signature of something, moved it or removed it, and the other added code using it. |
+| `changed-dependency` | One changed something so that code the other added no longer fits it, or removed or moved it. |
 | `same-file` | Both changed a file whose language Passeur does not parse. |
 
 For example:
 
 ```text
-changed-dependency: src/area.js area
-  "Add height" changes it: `export function area(w)` → `export function area(w, h)`. "Add room" adds code using that name in src/app.js (room).
+changed-dependency: src/area.ts area
+  "Add height" changes it: `export function area(w: number)` → `export function area(w: number, h: number)`. "Add room" adds code using it in src/app.ts (room).
 ```
 
 Running tasks are compared every 30 seconds with every other open task and with the branch they are meant for.
-Symbols are read in TypeScript, JavaScript, Svelte, Vue, Python, Rust, Go, Java, C#, C, C++, Ruby, PHP and shell.
+Symbols are read in TypeScript, JavaScript, Svelte, Vue, Python, Rust, Go, Java, Kotlin, C#, C, C++, Zig, Odin, Ruby,
+PHP, Lua and shell.
 
-Names are matched by spelling and visibility, without resolving imports. A warning can therefore point at an
-unrelated symbol of the same name, and one that is reached only through a renamed import is missed. A
-change inside a function's body is not reported to its new callers. No warnings does not mean the work fits
-together: test the merged result.
+A `changed-dependency` warning follows the code's own imports, in both versions and in the merged files, from the use to
+the definition. A shared name is not enough. If any step is uncertain, such as a value of unknown type, a second
+candidate or a package from outside the repository, there is no warning. Neither is there one unless the use itself
+shows that it no longer fits: it leaves out a required argument or field, names one that is gone, calls something that
+was removed, or misses a new case.
+
+So a warning can be relied on, and silence cannot. These are not reported:
+
+- a changed parameter or result type, unless the use plainly contradicts it, because many such changes are compatible
+- a changed function that is passed on instead of called
+- a changed number of arguments in JavaScript and Lua, which accept any
+- a change inside a function's body
+- much of the code without type annotations, where values are of unknown type
+
+Test the merged result.
 
 ## Configure
 
