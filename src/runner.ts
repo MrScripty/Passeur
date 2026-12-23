@@ -1,0 +1,212 @@
+/** Runs one turn of a task in its own process, and cleans up after runners that died. */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createWriteStream } from "node:fs";
+import { open, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { adapters, agentEnvironment, firstPrompt } from "./agents.ts";
+import { type Config, loadConfig, programOf } from "./config.ts";
+import * as git from "./git.ts";
+import { paths, privateDirectory } from "./paths.ts";
+import { findTaskProcesses, isAlive, SELF, stopTask, TASK_VARIABLE } from "./processes.ts";
+import type { Outcome, Store, Task } from "./store.ts";
+
+const POLL_MS = 250;
+const RECOVERY_MS = 5_000;
+const START_LIMIT_MS = 15_000;
+const MAX_LOG_BYTES = 50_000_000;
+const MAX_MESSAGE = 100_000;
+
+type Ending = Readonly<{ outcome: Outcome; message: string }>;
+
+const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Starts a detached process for a queued task. It outlives this one. */
+export async function startRunner(taskId: string): Promise<void> {
+  const cli = fileURLToPath(
+    new URL(import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js", import.meta.url),
+  );
+  const log = await open(join(privateDirectory(paths.logs(taskId)), "runner.log"), "a", 0o600);
+  try {
+    const child = spawn(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", cli, "run-task", taskId],
+      {
+        cwd: "/",
+        detached: true,
+        stdio: ["ignore", log.fd, log.fd],
+      },
+    );
+    await once(child, "spawn");
+    child.unref();
+  } finally {
+    await log.close();
+  }
+}
+
+/** Runs the agent once and returns when it and everything it started have stopped. */
+async function runAgent(store: Store, task: Task, config: Config): Promise<Ending> {
+  const agent = config.agents[task.agent];
+  if (!agent) return { outcome: "failed", message: `Agent "${task.agent}" is no longer configured.` };
+  const adapter = adapters[agent.type];
+  const graceMs = config.stop_grace_seconds * 1_000;
+  const file = join(privateDirectory(paths.logs(task.id)), `turn-${task.turn}`);
+  await writeFile(`${file}.prompt`, task.session ? task.prompt : firstPrompt(task.mode, task.prompt), {
+    mode: 0o600,
+  });
+
+  const input = await open(`${file}.prompt`, "r");
+  const errors = await open(`${file}.stderr`, "w+", 0o600);
+  const events = createWriteStream(`${file}.jsonl`, { mode: 0o600 });
+  events.on("error", (error) => console.error(`event log: ${error.message}`)); // only a record
+  try {
+    const turn = {
+      worktree: task.worktree,
+      mode: task.mode,
+      promptFile: `${file}.prompt`,
+      session: task.session,
+    };
+    const child = spawn(programOf(agent), adapter.args(turn, agent), {
+      cwd: task.worktree,
+      env: { ...agentEnvironment(agent), [TASK_VARIABLE]: task.id },
+      detached: true,
+      stdio: [input.fd, "pipe", errors.fd],
+    });
+
+    let message = "";
+    let end: { ok: boolean; reason?: string } | undefined;
+    let endedAt = 0;
+    let exited: string | undefined;
+    child.once("error", (error) => {
+      exited ??= `could not start: ${error.message}`;
+    });
+    child.once("exit", (code, signal) => {
+      exited ??= signal ? `was killed by ${signal}` : `exited with code ${code}`;
+    });
+    const output = child.stdout;
+    if (!output) throw new Error("The agent has no output");
+    createInterface({ input: output }).on("line", (line) => {
+      if (events.bytesWritten < MAX_LOG_BYTES) events.write(`${line}\n`);
+      let value: unknown;
+      try {
+        value = JSON.parse(line);
+      } catch {
+        return; // not an event
+      }
+      for (const event of adapter.read(value)) {
+        if (event.kind === "session") {
+          if (!task.session) store.progress(task.id, SELF, { session: event.id });
+        } else if (event.kind === "message") message = event.text.slice(0, MAX_MESSAGE);
+        else {
+          end = event;
+          endedAt = Date.now();
+        }
+      }
+    });
+
+    const deadline = Date.now() + config.max_minutes * 60_000;
+    let stopped: Ending | undefined;
+    while (exited === undefined) {
+      await sleep(POLL_MS);
+      if (endedAt) {
+        if (Date.now() > endedAt + graceMs) break; // finished, but something keeps it open
+      } else if (store.get(task.id).cancel_requested) {
+        stopped = { outcome: "cancelled", message: "Cancelled." };
+        break;
+      } else if (Date.now() > deadline) {
+        stopped = { outcome: "failed", message: `Stopped after ${config.max_minutes} minutes.` };
+        break;
+      }
+    }
+    const remaining = await stopTask(task.id, graceMs);
+    if (remaining.length > 0) {
+      return {
+        outcome: "lost",
+        message: `These processes could not be stopped and may still change files: ${remaining.join(", ")}.`,
+      };
+    }
+    await Promise.race([output.closed || once(output, "close"), sleep(1_000)]);
+
+    if (stopped) return { ...stopped, message: [stopped.message, message].filter(Boolean).join("\n\n") };
+    if (end?.ok) return { outcome: "done", message };
+    const { buffer, bytesRead } = await errors.read(
+      Buffer.alloc(2_000),
+      0,
+      2_000,
+      Math.max(0, (await errors.stat()).size - 2_000),
+    );
+    const reason = end?.reason ?? `${programOf(agent)} ${exited} without finishing the turn.`;
+    const details = [reason, message, buffer.toString("utf8", 0, bytesRead).trim()];
+    return { outcome: "failed", message: details.filter(Boolean).join("\n\n") };
+  } finally {
+    events.end();
+    await Promise.all([input.close(), errors.close()]);
+  }
+}
+
+/** Commits what the worker left and ends the turn. The work is kept whatever the outcome. */
+async function finish(store: Store, task: Task, { outcome, message }: Ending): Promise<void> {
+  let head: string | undefined;
+  const notes: string[] = [];
+  try {
+    const summary = `${task.title}\n\nPasseur-Task: ${task.id}`;
+    const result = await git.commitWorktree(task.repo, task.worktree, task.branch, summary);
+    head = result.commit;
+    if (result.omitted.length > 0) {
+      notes.push(`Not committed, still in the worktree: ${result.omitted.slice(0, 20).join(", ")}`);
+    }
+  } catch (error) {
+    notes.push(`The worktree could not be committed: ${describe(error)}`);
+    if (outcome === "done") outcome = "failed";
+  }
+  store.settle(task.id, SELF, outcome, [message, ...notes].filter(Boolean).join("\n\n"), head);
+}
+
+/** The body of a runner process. */
+export async function runTask(store: Store, taskId: string): Promise<void> {
+  if (!store.setRunner(taskId, SELF)) return; // settled, or another runner has it
+  let nextRecovery = 0;
+  try {
+    const config = await loadConfig();
+    while (!store.claim(taskId, SELF, config.max_running)) {
+      const task = store.get(taskId);
+      if (task.runner !== SELF) return;
+      if (task.cancel_requested) {
+        store.settle(taskId, SELF, "cancelled", "Cancelled before it started.");
+        return;
+      }
+      if (Date.now() > nextRecovery) {
+        await recover(store); // a dead runner must not hold up the queue
+        nextRecovery = Date.now() + RECOVERY_MS;
+      }
+      await sleep(POLL_MS);
+    }
+    const task = store.get(taskId);
+    await finish(store, task, await runAgent(store, task, config));
+  } catch (error) {
+    await stopTask(taskId, 5_000);
+    await finish(store, store.get(taskId), { outcome: "failed", message: describe(error) });
+  }
+}
+
+/** Settles tasks whose runner is gone: stops what it left running and keeps its work. */
+export async function recover(store: Store): Promise<void> {
+  for (const task of store.active()) {
+    const abandoned = task.runner ? !isAlive(task.runner) : Date.now() > task.queued_at + START_LIMIT_MS;
+    if (!abandoned || !store.takeOver(task.id, task.runner, SELF)) continue;
+    const remaining = await stopTask(task.id, 5_000);
+    const message =
+      remaining.length > 0
+        ? `Its runner stopped unexpectedly, and these processes may still change files: ${remaining.join(", ")}.`
+        : "Its runner stopped unexpectedly. The work so far is kept; respond to continue.";
+    await finish(store, task, { outcome: "lost", message });
+  }
+}
+
+/** Whether anything started by a settled task is still running. */
+export async function hasProcesses(taskId: string): Promise<boolean> {
+  return (await findTaskProcesses(taskId)).length > 0;
+}
