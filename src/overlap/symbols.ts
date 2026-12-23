@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import wasm from "@vscode/tree-sitter-wasm";
-import { FUNCTION_VALUES, type Language, type Role, WRAPPERS } from "./languages.ts";
+import { FUNCTION_VALUES, type Language, type Role, TYPE_VALUES, WRAPPERS } from "./languages.ts";
 
 type Node = {
   type: string;
@@ -34,6 +34,9 @@ export type FileFacts = Readonly<{
   locals: ReadonlySet<string>;
 }>;
 
+/** Grammars the package does not include. See `grammars/README.md`. */
+const VENDORED: ReadonlySet<string> = new Set(["kotlin", "lua", "odin", "zig"]);
+
 const parsers = new Map<string, Promise<wasm.Parser>>();
 let initialized: Promise<void> | undefined;
 
@@ -43,10 +46,10 @@ function parserFor(grammar: string): Promise<wasm.Parser> {
     parser = (async () => {
       initialized ??= wasm.Parser.init();
       await initialized;
-      const entry = import.meta.resolve("@vscode/tree-sitter-wasm");
-      const language = await wasm.Language.load(
-        fileURLToPath(new URL(`./tree-sitter-${grammar}.wasm`, entry)),
-      );
+      const file = VENDORED.has(grammar)
+        ? new URL(`../../grammars/tree-sitter-${grammar}.wasm`, import.meta.url)
+        : new URL(`./tree-sitter-${grammar}.wasm`, import.meta.resolve("@vscode/tree-sitter-wasm"));
+      const language = await wasm.Language.load(fileURLToPath(file));
       const created = new wasm.Parser();
       created.setLanguage(language);
       return created;
@@ -106,14 +109,24 @@ function nameOf(node: Node): string[] | undefined {
     child(node, "name", "property") ?? (/^assignment/.test(node.type) ? child(node, "left") : undefined);
   if (!name) {
     if (node.type === "const_element") name = node.children[0];
+    // Some grammars do not label the name.
+    name ??= node.children.find((c) => c.type === "identifier");
+    name ??= node.children.find((c) => /^variable_(list|declaration)$/.test(c.type))?.children[0];
     for (let inner = child(node, "declarator"); inner; inner = child(inner, "declarator")) name = inner;
     if (/_specifier$/.test(node.type)) return undefined;
     // C++ wraps some names, as in `int &x`.
-    while (name && name.children.length > 0 && name.type !== "qualified_identifier")
+    while (
+      name &&
+      name.children.length > 0 &&
+      !/^(qualified_identifier|dot_index_expression)$/.test(name.type)
+    )
       name = name.children.at(-1);
   }
   if (/_specifier$/.test(node.type) && !child(node, "body")) return undefined; // only mentions the type
-  const parts = text(name).replaceAll(" ", "").split("::").filter(Boolean);
+  const parts = text(name)
+    .replaceAll(" ", "")
+    .split(/::|[.:]/)
+    .filter(Boolean);
   if (parts.length === 0 || !parts.every((part) => NAME.test(part))) return undefined;
   const receiver = node.type === "method_declaration" ? child(node, "receiver") : undefined;
   if (receiver) {
@@ -125,11 +138,20 @@ function nameOf(node: Node): string[] | undefined {
 
 /** The part of a definition its users do not depend on. */
 function bodyOf(node: Node, role: Role): Node | undefined {
-  if (role === "callable") return child(node, "body");
+  if (role === "callable")
+    return (
+      child(node, "body") ??
+      node.children.find((c) => c.type === "function_body") ??
+      node.children.find((c) => c.type === "procedure")?.children.find((c) => c.type === "block")
+    );
   if (role !== "value") return undefined;
   const equals = node.children.findIndex((c) => c.text === "=");
-  const value = child(node, "value", "right") ?? (equals < 0 ? undefined : node.children[equals + 1]);
-  return value && FUNCTION_VALUES.has(value.type) ? child(value, "body") : value;
+  const value =
+    child(node, "value", "right") ??
+    node.children.find((c) => c.type === "expression_list") ??
+    (equals < 0 ? undefined : node.children[equals + 1]);
+  const only = value?.type === "expression_list" && value.children.length === 1 ? value.children[0] : value;
+  return only && FUNCTION_VALUES.has(only.type) ? child(only, "body") : only;
 }
 
 const LOCAL_FIELDS = ["name", "pattern", "left", "declarator"];
@@ -208,7 +230,8 @@ async function parseFacts(source: string, language: Language): Promise<FileFacts
   const pending: (() => void)[] = [];
 
   const visit = (node: Node, path: string[]) => {
-    const role = Object.hasOwn(language.symbols, node.type) ? language.symbols[node.type] : undefined;
+    let role = Object.hasOwn(language.symbols, node.type) ? language.symbols[node.type] : undefined;
+    if (role === "value" && node.children.some((c) => TYPE_VALUES.has(c.type))) role = "type";
     const name = role && nameOf(node);
     let inside = path;
     if (role && name) {

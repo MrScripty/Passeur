@@ -63,7 +63,8 @@ environment and detaches from its parent before a stop is not found.
   that runs one prompt without a terminal, prints JSON events and resumes a session. If it does not confine itself, use
   `src/sandbox.ts`. Cover it with
   [`agentContract`](../tests/support/agent-contract.ts), which runs the real program against a fake model.
-- **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`.
+- **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`. A grammar
+  that `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
 - **A database column:** raise `SCHEMA_VERSION` in `src/store.ts` and migrate from the previous version.
 
 ## Why version 1 was replaced

@@ -10,6 +10,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const MAX_BLOB_BYTES = 1_000_000;
+/** Vendored grammars are large, and a test compares them with their recorded sums. */
+const LARGE = /^grammars\/tree-sitter-[a-z]+\.wasm$/;
 const SUBJECT = /^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: \S.{0,99}$/;
 const SECRETS: readonly [string, RegExp][] = [
   ["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
@@ -32,7 +34,7 @@ function scan(treeish: string, paths: string[]): string[] {
   for (const path of paths) {
     const blob = execFileSync("git", ["cat-file", "blob", `${treeish}:${path}`], { maxBuffer: 1 << 28 });
     const where = treeish ? `${treeish.slice(0, 9)}:${path}` : path;
-    if (blob.length > MAX_BLOB_BYTES)
+    if (blob.length > MAX_BLOB_BYTES && !LARGE.test(path))
       problems.push(`${where}: ${blob.length} bytes exceeds ${MAX_BLOB_BYTES}`);
     const text = blob.toString("latin1");
     for (const [name, pattern] of SECRETS)

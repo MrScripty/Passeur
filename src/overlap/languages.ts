@@ -66,6 +66,17 @@ const ruby: Language = {
     assignment: "value",
   },
 };
+const kotlin: Language = {
+  family: "kotlin",
+  grammar: "kotlin",
+  symbols: {
+    class_declaration: "type",
+    object_declaration: "type",
+    type_alias: "type",
+    function_declaration: "callable",
+    property_declaration: "value",
+  },
+};
 
 const byExtension: Readonly<Record<string, Language>> = {
   ts: script("typescript"),
@@ -158,6 +169,34 @@ const byExtension: Readonly<Record<string, Language>> = {
       property_element: "value",
     },
   },
+  kt: kotlin,
+  kts: kotlin,
+  lua: {
+    family: "lua",
+    grammar: "lua",
+    symbols: { function_declaration: "callable", assignment_statement: "value" },
+  },
+  zig: {
+    family: "zig",
+    grammar: "zig",
+    symbols: { function_declaration: "callable", variable_declaration: "value" },
+  },
+  odin: {
+    family: "odin",
+    grammar: "odin",
+    symbols: {
+      procedure_declaration: "callable",
+      overloaded_procedure_declaration: "type",
+      struct_declaration: "type",
+      enum_declaration: "type",
+      union_declaration: "type",
+      bit_field_declaration: "type",
+      const_type_declaration: "type",
+      const_declaration: "value",
+      var_declaration: "value",
+      variable_declaration: "value",
+    },
+  },
   rb: ruby,
   rake: ruby,
   sh: shell,
@@ -203,4 +242,16 @@ export const FUNCTION_VALUES: ReadonlySet<string> = new Set([
   "anonymous_function",
   "anonymous_function_creation_expression",
   "anonymous_method_expression",
+  "function_definition",
+  "lambda_literal",
+  "test_declaration",
+]);
+
+/** Values that make the constant holding them a type. */
+export const TYPE_VALUES: ReadonlySet<string> = new Set([
+  "struct_declaration",
+  "enum_declaration",
+  "union_declaration",
+  "opaque_declaration",
+  "error_set_declaration",
 ]);
