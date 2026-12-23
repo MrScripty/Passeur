@@ -6,7 +6,7 @@
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
 | Current phase | Extension, requested on 2026-12-23: more agents, and warnings without false positives |
-| Next slice | M8 |
+| Next slice | M9 |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -94,7 +94,8 @@ prompts nobody could answer, and services refusing clients from another build.
 | M5 | Six tools, CLI, live warnings | `src/operations.ts`, `src/mcp.ts`, `src/cli.ts` | `Done` |
 | M6 | Documentation, usage skill and acceptance | `README.md`, `docs/`, `.agents/` | `Done` |
 | M7 | Claude Code, OpenCode and Pumas Library | `src/agents/`, `src/agents.ts`, `src/sandbox.ts`, `src/config.ts` | `Done` |
-| M8 | Warnings follow imports and never guess | `src/overlap/` | `Planned` |
+| M8 | Kotlin, Lua, Odin and Zig | `grammars/`, `src/overlap/` | `Done` |
+| M9 | Warnings follow imports and never guess | `src/overlap/` | `Planned` |
 
 Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
 

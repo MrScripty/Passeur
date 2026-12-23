@@ -80,6 +80,31 @@ const languages: Record<
     other: "\n",
     symbol: "size",
   },
+  kt: {
+    define: (s, b) => `package p\n\nfun size(${s ? "scale: Int" : ""}): Int {${PAD}  return ${b}\n}\n`,
+    use: "package p\n\nfun added(): Int { return size() }\n",
+    other: "package p\n",
+    symbol: "size",
+  },
+  lua: {
+    define: (s, b) =>
+      `local M = {}\nfunction M.size(${s ? "scale" : ""})${PAD}  return ${b}\nend\nreturn M\n`,
+    use: 'local m = require("def")\nlocal n = m.size()\n',
+    other: "local x = 1\n",
+    symbol: "M.size",
+  },
+  zig: {
+    define: (s, b) => `pub fn size(${s ? "scale: u8" : ""}) u8 {${PAD}    return ${b};\n}\n`,
+    use: 'const def = @import("def.zig");\nfn added() u8 { return def.size(); }\n',
+    other: "\n",
+    symbol: "size",
+  },
+  odin: {
+    define: (s, b) => `package p\n\nsize :: proc(${s ? "scale: int" : ""}) -> int {${PAD}\treturn ${b}\n}\n`,
+    use: "package p\n\nadded :: proc() -> int { return size() }\n",
+    other: "package p\n",
+    symbol: "size",
+  },
   rb: {
     define: (s, b) => `def size(${s ? "scale" : ""})${PAD}  x = ${b}\n  x\nend\n`,
     use: "def added\n  size()\nend\n",
@@ -223,9 +248,9 @@ test("long signatures are cut down to the difference", async (t) => {
 
 test("files without a grammar fall back to the whole file", async (t) => {
   const text = (a: string, b: string) => `${a}${PAD}${b}\n`;
-  const both = (value: string) => ({ "x.kt": value, "x.md": value });
+  const both = (value: string) => ({ "x.ex": value, "x.md": value });
   const { brief } = await overlap(t, both(text("a", "b")), both(text("A", "b")), both(text("a", "B")));
-  assert.deepEqual(brief, ["same-file x.kt"]);
+  assert.deepEqual(brief, ["same-file x.ex"]);
 });
 
 test("what could not be compared is said", async (t) => {

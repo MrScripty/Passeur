@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { languageOf } from "../../src/overlap/languages.ts";
 import { readFacts } from "../../src/overlap/symbols.ts";
@@ -67,6 +69,40 @@ interface I { void Z(); } record R(int a); struct S {} enum E { X }`,
     "<?php class A { const K = 1; public $x; function m() { $no = 1; } } function f() {} interface I {} trait T {}",
     "A A.$x A.K A.m I T f",
   ],
+  [
+    "a.kt",
+    `package p
+data class Box(val a: Int) : Base() {
+  val p: Int = 1
+  fun size(s: Int): Int { val no = 1; return s }
+  companion object {
+    fun make(): Box = Box(1)
+  }
+}
+object O { fun z() {} }
+enum class E { A, B }
+typealias T = Int
+fun Box.ext() = 1`,
+    "Box Box.make Box.p Box.size E O O.z T ext",
+  ],
+  [
+    "a.lua",
+    `local M = {}\nfunction M.size(a) local no = 1 end\nfunction M:meth() end\nlocal function f() end
+M.g = function(x) local no = 1 end\nreturn M`,
+    "M M.g M.meth M.size f",
+  ],
+  [
+    "a.zig",
+    `const S = struct { a: u8, pub fn size(self: *S) u8 { const no = 1; return no; } };
+const E = enum { x };\npub fn f() void {}\nvar g: u8 = 1;\ntest "t" { const no = 1; }`,
+    "E S S.size f g",
+  ],
+  [
+    "a.odin",
+    `package p\nBox :: struct { a: int }\nKind :: enum { A }\nK :: 1\ng : int = 1
+size :: proc(b: ^Box) -> int { no := 1; return no }\nU :: union { int }`,
+    "Box K Kind U g size",
+  ],
   ["a.sh", "function f() { no=1; }\ng() { f x; }", "f g"],
 ];
 
@@ -76,6 +112,19 @@ for (const [path, source, expected] of samples) {
     assert.equal([...symbols.keys()].sort().join(" "), expected);
   });
 }
+
+test("vendored grammars are the recorded ones", () => {
+  const directory = new URL("../../grammars/", import.meta.url);
+  const recorded = readFileSync(new URL("README.md", directory), "utf8");
+  const files = readdirSync(directory).filter((name) => name.endsWith(".wasm"));
+  assert.equal(files.length, 4);
+  for (const name of files) {
+    const sum = createHash("sha256")
+      .update(readFileSync(new URL(name, directory)))
+      .digest("hex");
+    assert.match(recorded, new RegExp(`\`${name}\` .*\`${sum}\``));
+  }
+});
 
 test("layout and comments are not changes", async () => {
   const one = await read("a.ts", "function f(a: string, b = 1) { return a; }");
@@ -89,6 +138,6 @@ test("incomplete source, as found in running work, is read as far as possible", 
 });
 
 test("only known extensions are read", () => {
-  for (const path of ["README.md", "Makefile", "a.constructor", "a.kt"])
+  for (const path of ["README.md", "Makefile", "a.constructor", "a.ex"])
     assert.equal(languageOf(path), undefined);
 });
