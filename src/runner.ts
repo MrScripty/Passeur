@@ -17,7 +17,7 @@ import type { Outcome, Store, Task } from "./store.ts";
 
 const POLL_MS = 250;
 const RECOVERY_MS = 5_000;
-const START_LIMIT_MS = 15_000;
+const START_LIMIT_MS = 60_000;
 const MAX_LOG_BYTES = 50_000_000;
 const MAX_MESSAGE = 100_000;
 

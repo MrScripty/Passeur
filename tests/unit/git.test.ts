@@ -61,6 +61,20 @@ test("a finished turn is committed to its branch wherever the worker left HEAD",
   assert.notEqual(head, base);
 });
 
+test("a conflicted or missing index does not matter", async (t) => {
+  const { repository, worktree, root } = await setup(t);
+  commit(worktree, { "a.txt": "theirs\n" });
+  const ours = commit(root, { "a.txt": "ours\n" });
+  assert.throws(() => sh(worktree, "merge", "--quiet", ours));
+  assert.match(sh(worktree, "status", "--porcelain"), /^AA|^UU/);
+  const first = await git.commitWorktree(repository.id, worktree, "passeur/task-1", "conflicted");
+  assert.match(sh(root, "show", `${first.commit}:a.txt`), /<<<<<<</);
+  rmSync(join(repository.id, "worktrees", "task-1", "index"));
+  write(worktree, { "a.txt": "resolved\n" });
+  const second = await git.commitWorktree(repository.id, worktree, "passeur/task-1", "resolved");
+  assert.equal(sh(root, "show", `${second.commit}:a.txt`), "resolved");
+});
+
 test("nothing the worker leaves in its worktree runs as a program", async (t) => {
   const { repository, worktree, parent } = await setup(t);
   const marker = join(parent, "executed");
