@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node scripts/check.ts message "$1"

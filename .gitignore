@@ -1,11 +1,3 @@
 node_modules/
 dist/
-coverage/
-*.tsbuildinfo
-.passeur-core/
-.passeur-build/
-.passeur-runtime/
-.passeur-native/
-# Disposable real-host smoke environments and native-location fixtures.
-/.passeur-codex-smoke-*/
-/.passeur-native-location-*/
+*.tgz
