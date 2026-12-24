@@ -6,9 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { confinedScript } from "../../src/sandbox.ts";
 import { temporary } from "../support/repo.ts";
-
-const works = spawnSync("bwrap", ["--ro-bind", "/", "/", "true"]).status === 0;
-const skip = works ? false : "bwrap does not work here";
+import { skip } from "../support/sandbox.ts";
 
 test("a confined script writes only where it may, whatever the directory is called", { skip }, (t) => {
   const root = temporary(t);

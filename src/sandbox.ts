@@ -1,4 +1,4 @@
-/** Confines a program with Bubblewrap, for agents that have no sandbox of their own. */
+/** Confines a program with Bubblewrap: agents that have no sandbox of their own, and a repository's own commands. */
 import { tmpdir } from "node:os";
 
 export type Confinement = Readonly<{
@@ -25,4 +25,14 @@ export function confine({ writable, readOnly = [], network }: Confinement): stri
 export function confinedScript(bwrap: string, confinement: Confinement, program: string): string {
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
   return `#!/bin/sh\nexec ${[bwrap, ...confine(confinement), program].map(quote).join(" ")} "$@"\n`;
+}
+
+const ALLOWED =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_[A-Z]+|TZ|TERM|TMPDIR|XDG_[A-Z_]+|CODEX_HOME|CLAUDE_CONFIG_DIR|(HTTPS?|ALL|NO)_PROXY)$/i;
+
+/** An ordinary login environment, without whatever secrets the caller happens to hold. `also` names more variables. */
+export function loginEnvironment(also: readonly string[] = []): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => ALLOWED.test(name) || also.includes(name)),
+  );
 }

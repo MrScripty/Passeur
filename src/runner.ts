@@ -7,12 +7,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { adapters, agentEnvironment, firstPrompt, programOf } from "./agents.ts";
-import { type Config, loadConfig } from "./config.ts";
+import { adapters, firstPrompt, programOf } from "./agents.ts";
+import { runCommand } from "./commands.ts";
+import { type Config, loadConfig, type RepositoryConfig, repositoryConfig } from "./config.ts";
 import * as git from "./git.ts";
 import { refreshOverlaps } from "./overlap/refresh.ts";
 import { paths, privateDirectory } from "./paths.ts";
 import { isAlive, SELF, stopTask, TASK_VARIABLE } from "./processes.ts";
+import { loginEnvironment } from "./sandbox.ts";
 import type { Outcome, Store, Task } from "./store.ts";
 
 const POLL_MS = 250;
@@ -49,16 +51,21 @@ export async function startRunner(taskId: string): Promise<void> {
 }
 
 /** Runs the agent once and returns when it and everything it started have stopped. */
-async function runAgent(store: Store, task: Task, config: Config, watch: () => void): Promise<Ending> {
+async function runAgent(
+  store: Store,
+  task: Task,
+  config: Config,
+  setup: string | undefined,
+  watch: () => void,
+): Promise<Ending> {
   const agent = config.agents[task.agent];
   if (!agent) return { outcome: "failed", message: `Agent "${task.agent}" is no longer configured.` };
   const adapter = adapters[agent.type];
   const graceMs = config.stop_grace_seconds * 1_000;
   const directory = privateDirectory(paths.logs(task.id));
   const file = join(directory, `turn-${task.turn}`);
-  await writeFile(`${file}.prompt`, task.session ? task.prompt : firstPrompt(task.mode, task.prompt), {
-    mode: 0o600,
-  });
+  const prompt = task.session ? task.prompt : firstPrompt(task.mode, task.prompt, setup);
+  await writeFile(`${file}.prompt`, prompt, { mode: 0o600 });
 
   const input = await open(`${file}.prompt`, "r");
   const errors = await open(`${file}.stderr`, "w+", 0o600);
@@ -75,7 +82,7 @@ async function runAgent(store: Store, task: Task, config: Config, watch: () => v
     const { program = programOf(agent), args, env } = await adapter.launch(turn, agent);
     const child = spawn(program, args, {
       cwd: task.worktree,
-      env: { ...agentEnvironment(agent), ...env, [TASK_VARIABLE]: task.id },
+      env: { ...loginEnvironment(agent.env), ...env, [TASK_VARIABLE]: task.id },
       detached: true,
       stdio: [input.fd, "pipe", errors.fd],
     });
@@ -155,6 +162,46 @@ async function runAgent(store: Store, task: Task, config: Config, watch: () => v
   }
 }
 
+/** Prepares a worktree with the repository's own command. Returns why the agent cannot start, if it cannot. */
+async function setUp(
+  store: Store,
+  task: Task,
+  config: Config,
+  { setup: command, setup_writes, max_minutes }: RepositoryConfig,
+): Promise<Ending | undefined> {
+  if (!command || task.prepared) return undefined;
+  const before = await git.snapshotWorktree(task.repo, task.worktree, task.title);
+  const { how, reason, tail } = await runCommand({
+    command,
+    directory: task.worktree,
+    confinement: { writable: [task.worktree, ...setup_writes], readOnly: [task.repo], network: true },
+    taskId: task.id,
+    log: join(privateDirectory(paths.logs(task.id)), `turn-${task.turn}.setup`),
+    limitMs: max_minutes * 60_000,
+    graceMs: config.stop_grace_seconds * 1_000,
+    isCancelled: () => store.get(task.id).cancel_requested === 1,
+  });
+  // Otherwise what the command left would be committed as the agent's work.
+  const after = await git.snapshotWorktree(task.repo, task.worktree, task.title);
+  const changed = (await git.changedFiles(task.repo, before.commit, after.commit)).map(({ path }) => path);
+  if (changed.length > 0) await git.changeFiles(task.repo, task.worktree, after.commit, before.commit);
+
+  if (how === "cancelled") return { outcome: "cancelled", message: "Cancelled during setup." };
+  const problem = (what: string): Ending => ({
+    outcome: "failed",
+    message: `The agent was not started, because setup with \`${command}\` ${what}`,
+  });
+  if (how !== "passed") return problem(`${reason}.\n\n${tail}`.trim());
+  if (changed.length > 0) {
+    const files = changed.slice(0, 20).join(", ");
+    return problem(
+      `changed files that would be committed: ${files}. Have Git ignore them, or change the command.`,
+    );
+  }
+  store.progress(task.id, SELF, { prepared: 1 });
+  return undefined;
+}
+
 /** Returns a function, called often, that sometimes snapshots running work and compares it with other work. */
 function watcher(store: Store, task: Task, config: Config): { poll(): void; settled(): Promise<void> } {
   let next = Date.now() + config.overlap_seconds * 1_000;
@@ -217,8 +264,11 @@ export async function runTask(store: Store, taskId: string): Promise<void> {
       await sleep(POLL_MS);
     }
     const task = store.get(taskId);
+    const repository = await repositoryConfig(config, task.repo);
+    const obstacle = repository && (await setUp(store, task, config, repository));
+    if (obstacle) return await finish(store, task, obstacle);
     const watch = watcher(store, task, config);
-    const ending = await runAgent(store, task, config, watch.poll);
+    const ending = await runAgent(store, task, config, repository?.setup, watch.poll);
     await watch.settled();
     await finish(store, task, ending);
   } catch (error) {

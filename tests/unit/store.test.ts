@@ -48,6 +48,29 @@ test("a database from another schema is refused and left alone", (t) => {
   raw.close();
 });
 
+test("a database of the first version is brought up to date with its tasks", (t) => {
+  const { store, path } = open(t);
+  store.create(task("a"));
+  const raw = new DatabaseSync(path);
+  raw.exec("ALTER TABLE tasks DROP COLUMN prepared; PRAGMA user_version = 1");
+  raw.close();
+  const { store: later } = open(t, path);
+  assert.deepEqual([later.get("a").prompt, later.get("a").prepared], ["do it", 0]);
+  assert.deepEqual(open(t, path).store.get("a"), later.get("a"));
+});
+
+test("a task that never got a session keeps its request", (t) => {
+  const { store } = open(t);
+  queued(store, "a");
+  store.claim("a", "runner-a", 1);
+  store.settle("a", "runner-a", "failed", "no");
+  assert.equal(store.requeue("a", "again").prompt, "do it\n\nagain");
+  store.setRunner("a", "r2");
+  store.progress("a", "r2", { session: "s" });
+  store.settle("a", "r2", "done", "ok");
+  assert.equal(store.requeue("a", "more").prompt, "more");
+});
+
 test("the queue is first come first served within the limit", (t) => {
   const { store } = open(t);
   for (const id of ["a", "b", "c"]) queued(store, id);

@@ -233,6 +233,14 @@ export async function commitWorktree(
   return result;
 }
 
+/** Changes the files of a stopped worktree, and its index, from one snapshot to another. Ignored files stay. */
+export async function changeFiles(repo: string, worktree: string, from: string, to: string): Promise<void> {
+  const env = { GIT_DIR: await adminDirectory(repo, worktree), GIT_WORK_TREE: worktree };
+  await git(worktree, ["read-tree", "--reset", from], env);
+  await run(worktree, ["update-index", "-q", "--refresh"], env); // exits with 1 if files differ
+  await git(worktree, ["read-tree", "-m", "-u", from, to], env);
+}
+
 /** Whether merging `commit` into `target` would change nothing, however it was integrated. */
 export async function isIntegrated(repo: string, commit: string, target: string): Promise<boolean> {
   if (await succeeds(repo, ["merge-base", "--is-ancestor", commit, target])) return true;
