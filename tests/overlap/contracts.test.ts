@@ -166,38 +166,6 @@ script(
   'import { Box } from "./d";\nnew Box();\n',
 );
 
-const java = change("p/Box.java", "p/U.java");
-const box = (header: string, body = "") => `package p;\n${header} {\n${body}}\n`;
-const makesBox = "package p;\nclass U { Object f() { return new Box(); } }\n";
-java(
-  "a class becomes final and gains an interface",
-  0,
-  box("public class Box"),
-  box("public final class Box implements Shape"),
-  makesBox,
-);
-java(
-  "a method becomes synchronized",
-  0,
-  box("class Box", "  int size(int a) { return a; }\n"),
-  box("class Box", "  synchronized int size(final int a) { return a; }\n"),
-  "package p;\nclass U { int f(Box b) { return b.size(1); } }\n",
-);
-java(
-  "an instance method becomes static",
-  0,
-  box("class Box", "  int size(int a) { return a; }\n"),
-  box("class Box", "  static int size(int a) { return a; }\n"),
-  "package p;\nclass U { int f(Box b) { return b.size(1); } }\n",
-);
-java(
-  "a static method belongs to instances",
-  1,
-  box("class Box", "  static int size(int a) { return a; }\n"),
-  box("class Box", "  int size(int a) { return a; }\n"),
-  "package p;\nclass U { int f() { return Box.size(1); } }\n",
-);
-
 const csharp = change("Box.cs", "U.cs");
 csharp(
   "a class becomes partial",
@@ -455,6 +423,20 @@ python(
   `${size}gather(size())\n`,
 );
 
+csharp(
+  "a static method belongs to instances",
+  1,
+  "class Box { public static int Size(int a) { return a; } }\n",
+  "class Box { public int Size(int a) { return a; } }\n",
+  "class U { int F() { return Box.Size(1); } }\n",
+);
+csharp(
+  "an instance method becomes static",
+  0,
+  "class Box { public int Size(int a) { return a; } }\n",
+  "class Box { public static int Size(int a) { return a; } }\n",
+  "class U { int F(Box b) { return b.Size(1); } }\n",
+);
 const csAbstract = "abstract class U : IBox { }\n";
 csharp(
   "an abstract class leaves it to others",

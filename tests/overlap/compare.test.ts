@@ -24,6 +24,8 @@ const languages: Record<
     around?: Files;
     /** Name of the defining file, if not `def`. */
     file?: string;
+    /** Has no import rules, so what its code refers to is not known. */
+    isUnfollowed?: true;
   }
 > = {
   ts: {
@@ -60,6 +62,7 @@ const languages: Record<
     use: "package p\n\nfunc added() int { return Size() }\n",
     other: "package p\n",
     symbol: "Size",
+    isUnfollowed: true,
   },
   java: {
     define: (s, b) =>
@@ -67,6 +70,7 @@ const languages: Record<
     use: "class User {\n  int added() { return Box.size(); }\n}\n",
     other: "class User {\n}\n",
     symbol: "Box.size",
+    isUnfollowed: true,
   },
   cs: {
     define: (s, b) =>
@@ -80,12 +84,14 @@ const languages: Record<
     use: '#include "def.cpp"\nint added() { return area(); }\n',
     other: "\n",
     symbol: "area",
+    isUnfollowed: true,
   },
   kt: {
     define: (s, b) => `package p\n\nfun size(${s ? "scale: Int" : ""}): Int {${PAD}  return ${b}\n}\n`,
     use: "package p\n\nfun added(): Int { return size() }\n",
     other: "package p\n",
     symbol: "size",
+    isUnfollowed: true,
   },
   lua: {
     define: (s, b) =>
@@ -93,44 +99,47 @@ const languages: Record<
     use: 'local m = require("def")\nlocal n = m.size()\n',
     other: "local x = 1\n",
     symbol: "M.size",
+    isUnfollowed: true,
   },
   zig: {
     define: (s, b) => `pub fn size(${s ? "scale: u8" : ""}) u8 {${PAD}    return ${b};\n}\n`,
     use: 'const def = @import("def.zig");\nfn added() u8 { return def.size(); }\n',
     other: "\n",
     symbol: "size",
+    isUnfollowed: true,
   },
   odin: {
     define: (s, b) => `package p\n\nsize :: proc(${s ? "scale: int" : ""}) -> int {${PAD}\treturn ${b}\n}\n`,
     use: "package p\n\nadded :: proc() -> int { return size() }\n",
     other: "package p\n",
     symbol: "size",
+    isUnfollowed: true,
   },
   rb: {
     define: (s, b) => `def size(${s ? "scale" : ""})${PAD}  x = ${b}\n  x\nend\n`,
     use: "require_relative 'def'\ndef added\n  size()\nend\n",
     other: "require 'x'\n",
     symbol: "size",
+    isUnfollowed: true,
   },
   php: {
     define: (s, b) => `<?php\nfunction size(${s ? "$scale" : ""}) {${PAD}  $x = ${b};\n  return $x;\n}\n`,
     use: "<?php\nfunction added() { return size(); }\n",
     other: "<?php\n",
     symbol: "size",
+    isUnfollowed: true,
   },
 };
 
-for (const [extension, { define, use, other, symbol, around = {}, file = "def" }] of Object.entries(
-  languages,
-)) {
+for (const [extension, language] of Object.entries(languages)) {
+  const { define, use, other, symbol, around = {}, file = "def", isUnfollowed } = language;
   const directory = extension === "rs" ? "src/" : "";
   const [def, user] = [`${directory}${file}.${extension}`, `${directory}user.${extension}`];
   const base = { ...around, [def]: define("", "1"), [user]: other };
 
   test(`${extension}: a new use of something whose signature changed`, async (t) => {
     const { brief, findings } = await overlap(t, base, { [def]: define("s", "1") }, { [user]: use });
-    // Lua takes any number of arguments.
-    if (extension === "lua") return assert.deepEqual(brief, []);
+    if (isUnfollowed) return assert.deepEqual(brief, []);
     assert.deepEqual(brief, [`changed-dependency ${def} ${symbol}`]);
     assert.match(
       findings[0]?.detail ?? "",

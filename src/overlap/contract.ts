@@ -293,11 +293,10 @@ export function contractOf(
   const read = list && listed(list, generics.names);
   const isCallable = read !== undefined || role === "callable";
   let type = typeText(words, generics.names);
-  if (isCallable && type === "" && /^(rust|go|odin)$/.test(family)) type = "()";
+  if (isCallable && type === "" && family === "rust") type = "()";
   const decorators = outer.children.filter((c) => c.type === "decorator").map(compact);
   const inClass = closest(outer.parent, (at) => /^(impl_item|field_declaration_list)$/.test(at.type));
   let isStatic = has("static");
-  if (family === "cpp") isStatic &&= inClass !== undefined;
   if (family === "rust") isStatic = isCallable && inClass !== undefined && !read?.hasOwn;
   if (family === "python") isStatic = decorators.some((one) => /^@(static|class)method$/.test(one));
   const isWrapped = decorators.some((one) => !PLAIN_DECORATORS.test(one));
@@ -318,7 +317,7 @@ export const isSame = (a: Contract, b: Contract): boolean => {
 };
 
 /** Families where a value of one kind is never quietly turned into another. */
-const STRICT = /^(rust|go|java|csharp|kotlin|script|python)$/;
+const STRICT = /^(rust|csharp|script|python)$/;
 
 type Kind = "text" | "number" | "bool" | "bytes" | "maybe" | "list" | "nothing";
 
@@ -371,8 +370,8 @@ function accepts(
 ): boolean {
   const inOrder = parameters.filter((p) => !p.isNamed && !p.isRest);
   const hasRest = parameters.some((p) => p.isRest);
-  const takesAny = isLoose || /^(lua|shell)$/.test(family);
-  if (given > inOrder.length && !hasRest && !takesAny && family !== "php") return false;
+  const takesAny = isLoose || family === "shell";
+  if (given > inOrder.length && !hasRest && !takesAny) return false;
   if (labels.some((label) => !hasRest && !parameters.some((p) => p.name === label))) return false;
   if (takesAny) return true;
   return parameters.every(
@@ -419,7 +418,7 @@ export function breaks(before: Contract, after: Contract, use: Use, setting: Set
     return after.isGetter ? call !== undefined : call === undefined && next !== undefined;
   if (before.isStatic && !after.isStatic) {
     if (!setting.isThroughType || !call || call === "unknown") return false;
-    if (/^(java|csharp|script)$/.test(family)) return true;
+    if (/^(csharp|script)$/.test(family)) return true;
     // `Box::size(b)` names the object itself.
     const others = { ...call, given: call.given - 1 };
     return (
@@ -438,5 +437,5 @@ export function implementsStill(own: Contract, needed: Contract, family: string)
   if (!has || !wants || has.some((p) => p.isRest) || wants.some((p) => p.isRest)) return true;
   // TypeScript lets it take fewer.
   if (family === "script") return has.filter((p) => !p.isOptional).length <= wants.length;
-  return /^(python|ruby|php|lua)$/.test(family) || has.length === wants.length;
+  return family === "python" || has.length === wants.length;
 }

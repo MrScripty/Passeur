@@ -73,7 +73,8 @@ place to read when you merge.
 
 Running tasks are compared every 30 seconds with every other open task and with the branch they are meant for.
 Symbols are read in TypeScript, JavaScript, Svelte, Vue, Python, Rust, Go, Java, Kotlin, C#, C, C++, Zig, Odin, Ruby,
-PHP, Lua and shell.
+PHP, Lua and shell. `changed-dependency` needs rules for a language's imports, which exist for TypeScript, JavaScript,
+Svelte, Vue, Python, Rust, C# and shell; in the others only conflicts and shared changes are found.
 
 A `changed-dependency` warning follows the code's own imports, in both versions and in the merged files, from the use to
 the definition. A shared name is not enough. If any step is uncertain, such as a value of unknown type, a second

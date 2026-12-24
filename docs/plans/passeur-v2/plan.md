@@ -6,7 +6,7 @@
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
 | Current phase | Second extension, requested on 2026-12-23: rely on the project's own checks instead of on more analysis |
-| Next slice | M11 |
+| Next slice | M12 |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -82,7 +82,7 @@ prompts nobody could answer, and services refusing clients from another build.
 | A2 | A task finishes after its caller exits | system | simulated agent | passed: `tests/system/tools.test.ts` |
 | A3 | Cancel leaves no agent process running; a killed runner is reported and its work kept | system | simulated agent | passed: `tests/system/{stopping,recovery}.test.ts` |
 | A4 | Uncommitted, committed and malformed-message work is always returned as a commit | system | simulated agent | passed: `tests/system/results.test.ts` |
-| A5 | Semantic collisions that `git merge-tree` accepts are reported for every supported language | integration | not-applicable | passed: `tests/overlap` |
+| A5 | Semantic collisions that `git merge-tree` accepts are reported for every language with import rules | integration | not-applicable | passed: `tests/overlap` |
 | A11 | A name is only taken for the definition it refers to | integration | representative | see [resolution evidence](issues.md#i3) |
 | A6 | Every agent program starts, confines commands and editing tools, finishes, fails and resumes as `agents` expects | contract | installed CLIs, no account | passed: `npm run test:agents`, codex-cli 0.179.0, Claude Code 2.1.357, Muse Code 1.5.4 and OpenCode 2.4.4 |
 | A12 | A worktree is set up before its first turn, and a failing setup is reported instead of worked around | system | simulated agent | pending |
@@ -107,7 +107,7 @@ prompts nobody could answer, and services refusing clients from another build.
 | M8 | Kotlin, Lua, Odin and Zig | `grammars/`, `src/overlap/` | `Done` |
 | M9 | Warnings follow imports and never guess | `src/overlap/` | `Done` |
 | M10 | Only proven collisions are warnings | `src/operations.ts`, `src/mcp.ts` | `Done` |
-| M11 | Import rules only for languages in use | `src/overlap/` | `Planned` |
+| M11 | Import rules only for languages in use | `src/overlap/` | `Done` |
 | M12 | New worktrees are set up | `src/config.ts`, `src/commands.ts`, `src/runner.ts`, `src/store.ts` | `Planned` |
 | M13 | `respond` can bring in the target branch | `src/git.ts`, `src/runner.ts`, `src/store.ts`, `src/operations.ts`, `src/mcp.ts` | `Planned` |
 | M14 | Merged work is checked with the project's own command | `src/checks.ts`, `src/runner.ts`, `src/store.ts`, `src/overlap/refresh.ts` | `Planned` |

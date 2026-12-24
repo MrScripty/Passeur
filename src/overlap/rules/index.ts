@@ -1,34 +1,16 @@
-/** How each language family finds what a name refers to. */
+/** How a language family finds what a name refers to. Families without rules get no `changed-dependency` warnings. */
 import { type Finder, Resolver, type Rules } from "../resolver.ts";
 import type { Tree } from "../tree.ts";
-import { cpp } from "./cpp.ts";
 import { csharp } from "./csharp.ts";
-import { go } from "./go.ts";
-import { java } from "./java.ts";
-import { kotlin } from "./kotlin.ts";
-import { lua } from "./lua.ts";
-import { odin } from "./odin.ts";
-import { php } from "./php.ts";
 import { python } from "./python.ts";
-import { ruby } from "./ruby.ts";
 import { rust } from "./rust.ts";
 import { shell } from "./shell.ts";
-import { zig } from "./zig.ts";
 
 const families: Readonly<Record<string, Rules>> = {
-  cpp,
   csharp,
-  go,
-  java,
-  kotlin,
-  lua,
-  odin,
-  php,
   python,
-  ruby,
   rust,
   shell,
-  zig,
 };
 
 export const isFollowed = (family: string): boolean => family === "script" || Object.hasOwn(families, family);

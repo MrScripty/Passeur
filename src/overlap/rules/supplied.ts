@@ -4,8 +4,7 @@ import { words } from "./words.ts";
 
 /** Annotations known to add nothing to a type that is used by name. */
 const HARMLESS =
-  words(`Override Deprecated SuppressWarnings FunctionalInterface SafeVarargs Suppress JvmStatic JvmInline Serializable
-Obsolete Flags dataclass dataclasses.dataclass final typing.final runtime_checkable typing.runtime_checkable
+  words(`Serializable Obsolete Flags dataclass dataclasses.dataclass final typing.final runtime_checkable typing.runtime_checkable
 total_ordering functools.total_ordering unique enum.unique`);
 
 const annotationsOf = (type: Node): string[] => {
@@ -34,23 +33,6 @@ const isWritten = ({ tree }: Resolver, extension: string, pattern: RegExp): bool
 /** Whether a type may have a member that its own definition and its known parents do not show. */
 export type Supplied = (type: Decl, name: string, resolver: Resolver) => boolean;
 
-const JAVA_OBJECT = words(`clone equals finalize getClass hashCode notify notifyAll toString wait name ordinal
-compareTo getDeclaringClass describeConstable values valueOf`);
-const LOMBOK = words("Getter Setter With Wither Delegate Builder SuperBuilder Data Value Slf4j Log");
-
-export const javaSupplies: Supplied = (type, name) =>
-  JAVA_OBJECT.has(name) ||
-  type.node.type === "record_declaration" ||
-  isAnnotated(type) ||
-  mentions(type, LOMBOK);
-
-const KOTLIN_ANY = words(
-  "equals hashCode toString copy name ordinal compareTo entries values valueOf Companion",
-);
-
-export const kotlinSupplies: Supplied = (type, name) =>
-  KOTLIN_ANY.has(name) || /^component\d+$/.test(name) || isAnnotated(type) || mentions(type, words("by"));
-
 const DOTNET_OBJECT = words(`Equals GetHashCode GetType MemberwiseClone ReferenceEquals ToString Finalize
 Deconstruct HasFlag CompareTo PrintMembers`);
 
@@ -67,20 +49,6 @@ export const pythonSupplies: Supplied = (type, name, resolver) =>
   mentions(type, words("metaclass setattr __getattr__ __getattribute__ __slots__")) ||
   // It may be set from outside.
   isWritten(resolver, ".py", new RegExp(`\\.${name}\\s*(:[^=\\n]*)?=(?!=)|setattr\\([^)]*["']${name}["']`));
-
-const RUBY_OBJECT =
-  words(`allocate class clone define_method display dup equal? extend freeze frozen? hash inspect
-instance_eval instance_of? is_a? itself kind_of? method methods name nil? object_id public_send respond_to? send
-superclass tap then to_enum to_s`);
-
-export const rubySupplies: Supplied = (type, name, resolver) =>
-  RUBY_OBJECT.has(name) ||
-  mentions(type, words("method_missing define_method Struct class_eval instance_eval")) ||
-  isWritten(
-    resolver,
-    ".rb",
-    new RegExp(`${type.symbol.short}\\.(class_eval|include|prepend|extend|send)\\b`),
-  );
 
 /** Traits of the standard library and Serde that only have members named in their own right. */
 const RUST_TRAITS =

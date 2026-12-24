@@ -26,8 +26,6 @@ export type Entity =
 export type Known = Readonly<{
   type?: Node | undefined;
   value?: Node | undefined;
-  /** Which result of the call that is the value, when it is one of several. */
-  result?: number;
 }>;
 
 export type Import = Readonly<{
@@ -66,7 +64,7 @@ export type Rules = Readonly<{
   /** The part of an expression or type that has the same members as the whole. */
   inner(node: Node): Node | undefined;
   /** Declared type of a variable or field, or what a function returns. */
-  typeOf(node: Node, result?: number): Node | undefined;
+  typeOf(node: Node): Node | undefined;
   /** What a constant or variable is first set to. */
   initial?(node: Node): Node | undefined;
   /** The type that a type definition only gives another name. */
@@ -86,10 +84,6 @@ export type Rules = Readonly<{
   hides?: true;
   /** Whether naming a type here lists one of its cases where all must be listed. */
   listsCases?(type: Node): boolean;
-  /** Whether a name without an object may be a member of an object the syntax does not show. */
-  hasReceiver?(leaf: Node): boolean;
-  /** For a member defined apart from its type: where that type is named. */
-  ownerOf?(node: Node): Node | undefined;
   /** The word naming a type where one is written, in languages that then infer nothing about it. */
   typeWord?: string;
   /** Positions of a type that is implemented or extended. */
@@ -368,9 +362,7 @@ export class Resolver implements Finder {
         const isOwnValue = known.value && isInside(leaf, known.value);
         if (order > own || isOwnValue) return undefined;
         if (known.type) return this.typed(known.type, file);
-        if (!known.value) return undefined;
-        if (known.result === undefined) return this.evaluate(known.value, file);
-        return this.#call(known.value, file, known.result);
+        return known.value && this.evaluate(known.value, file);
       }
     }
     for (let at = leaf.parent; at; at = at.parent) {
@@ -401,7 +393,6 @@ export class Resolver implements Finder {
     }
     const local = this.local(leaf, file);
     if (local !== "none") return notLocal ? undefined : local;
-    if (rules.hasReceiver?.(leaf)) return undefined;
     if (rules.implicit) {
       for (const type of this.enclosing(leaf, file)) {
         const member = this.findMember(type, leaf.text);
@@ -417,9 +408,6 @@ export class Resolver implements Finder {
   enclosing(node: Node, file: SourceFile): Decl[] {
     const types: Decl[] = [];
     for (let at = node.parent; at; at = at.parent) {
-      const elsewhere = this.rules.ownerOf?.(at);
-      const type = elsewhere && this.evaluate(elsewhere, file);
-      if (isType(type)) types.push(type.decl);
       const name = file.names.get(at);
       if (name === undefined) continue;
       const owner = file.symbols.get(name)?.role === "type" ? name : undefined;
@@ -519,12 +507,12 @@ export class Resolver implements Finder {
   }
 
   /** What a call gives. */
-  #call(node: Node, file: SourceFile, result?: number): Entity {
+  #call(node: Node, file: SourceFile): Entity {
     const target = this.calledBy(node, file);
     if (!target) return undefined;
     if (target.symbol.role === "type")
-      return this.rules.callsMake && result === undefined ? { kind: "value", decl: target } : undefined;
-    return target.symbol.role === "callable" ? this.#declaredType(target, result) : undefined;
+      return this.rules.callsMake ? { kind: "value", decl: target } : undefined;
+    return target.symbol.role === "callable" ? this.#declaredType(target) : undefined;
   }
 
   /** The function or type a call calls. */
@@ -535,8 +523,8 @@ export class Resolver implements Finder {
     return typeof target === "object" && target.kind === "symbol" ? target.decl : undefined;
   }
 
-  #declaredType({ node, file }: Decl, result?: number): Entity {
-    const type = this.rules.typeOf(node, result);
+  #declaredType({ node, file }: Decl): Entity {
+    const type = this.rules.typeOf(node);
     return type && this.typed(type, file);
   }
 
