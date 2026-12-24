@@ -9,7 +9,7 @@ import * as git from "./git.ts";
 import { refreshOverlaps } from "./overlap/refresh.ts";
 import { paths } from "./paths.ts";
 import { enclosingTask, findTaskProcesses } from "./processes.ts";
-import { recover, startRunner } from "./runner.ts";
+import { mergeOf, recover, startRunner } from "./runner.ts";
 import { isActive, type Mode, type Overlap, type Store, type Task } from "./store.ts";
 
 const POLL_MS = 250;
@@ -148,12 +148,18 @@ export async function wait(
   }
 }
 
-export async function respond(store: Store, taskId: string, message: string) {
+export async function respond(store: Store, taskId: string, message: string, update = false) {
   refuseWorkers();
   await recover(store);
   const task = await settledTask(store, taskId);
   if (task.state === "closed") throw new PasseurError("conflict", `Task ${taskId} is finalized`);
-  store.requeue(taskId, message);
+  if (update && task.mode === "review") {
+    throw new PasseurError("invalid", `Task ${taskId} is a review, which cannot change what it reviews`);
+  }
+  if (update && !task.target) {
+    throw new PasseurError("invalid", `Task ${taskId} has no target branch to bring in`);
+  }
+  store.requeue(taskId, message, update);
   await startRunner(taskId);
   return { ...brief(store.get(taskId)), message: "", cursor: store.clock() };
 }
@@ -223,6 +229,7 @@ export async function finalize(
         task.worktree,
         task.branch,
         `${task.title}\n\nLeft in the worktree`,
+        mergeOf(task),
       );
       if (last.omitted.length > 0) {
         const list = last.omitted.slice(0, 20).join(", ");

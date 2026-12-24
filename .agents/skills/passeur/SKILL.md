@@ -11,7 +11,8 @@ description: Delegate coding or review tasks to other agents through the Passeur
 - Split by outcome, so that each task can be merged alone. Settle shared interfaces yourself, commit them, then
   submit the tasks that build on them.
 - The agent sees only your prompt and the repository. Give the goal, the limits, the files that matter and how to
-  check the work. By default its commands have no network, and dependencies are not installed in a new worktree.
+  check the work. By default its commands have no network, and dependencies are only installed in a new
+  worktree if the user has configured `setup` for the repository.
 
 ## While tasks run
 
@@ -20,8 +21,8 @@ description: Delegate coding or review tasks to other agents through the Passeur
 
   | Warning | Usual answer |
   | --- | --- |
-  | `conflict` | Merge one task first, then `respond` to the other with what changed. |
-  | `changed-dependency` | Tell the task using the old form what the new one is. |
+  | `conflict` | Merge one task first, then `respond` to the other with `update: true` and what to look out for. |
+  | `changed-dependency` | The same. The task using the old form then has the new one in its worktree. |
 
   `respond` works only between turns. If going on would be wasted, `cancel` and then `respond`: the work and
   the session are kept.

@@ -55,6 +55,11 @@ repository, never read from the worktree, and hooks and file monitors are off.
 file, and refuses `integrated` unless merging the branch into the target would change nothing. Ignored files are the
 exception: they go with the worktree.
 
+**Conflict markers are never recorded as merged.** `respond` with `update` leaves conflicts in the worktree's files for
+the agent. If markers remain when its turn ends, they are committed, since work is always kept, but the commit does not
+name the target as a parent. Git therefore still sees the conflict. The files of a merge are written before anything
+records it, so an interruption can lose the record but not the target's changes. Ignored files are not overwritten.
+
 **A dead process is recognised, not assumed.** Processes are identified by boot, PID and start time. Agent processes
 carry their task's ID in their environment. Any process that uses Passeur settles tasks whose runner has died as
 `lost`, after stopping what was left. If something will not stop, the task says so. A process that both clears its

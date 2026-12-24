@@ -8,7 +8,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlit
 import { PasseurError } from "./errors.ts";
 import { privateDirectory } from "./paths.ts";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const SCHEMA = `
   CREATE TABLE clock (seq INTEGER NOT NULL);
   INSERT INTO clock VALUES (0);
@@ -18,7 +18,7 @@ const SCHEMA = `
     title TEXT NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('implement', 'review')),
     agent TEXT NOT NULL,
-    base TEXT NOT NULL,             -- commit the task started from
+    base TEXT NOT NULL,             -- commit the task's own changes start from
     target TEXT,                    -- branch the caller means to merge into
     branch TEXT NOT NULL,
     worktree TEXT NOT NULL,
@@ -27,6 +27,8 @@ const SCHEMA = `
     prompt TEXT NOT NULL,           -- input of the current turn
     session TEXT,                   -- the agent's own session, once known
     prepared INTEGER NOT NULL DEFAULT 0, -- whether the repository's setup has run in the worktree
+    wants_update INTEGER NOT NULL DEFAULT 0, -- whether the turn begins by merging the target into the worktree
+    merging TEXT,                   -- a merge of the target whose conflicts the agent is to resolve, as JSON
     message TEXT,                   -- the agent's last message, or why there is none
     head TEXT,                      -- latest snapshot, including unfinished work
     cancel_requested INTEGER NOT NULL DEFAULT 0,
@@ -54,7 +56,11 @@ const SCHEMA = `
 `;
 
 /** What brings a database from each version to the next, starting with version 1. */
-const MIGRATIONS = ["ALTER TABLE tasks ADD COLUMN prepared INTEGER NOT NULL DEFAULT 0;"];
+const MIGRATIONS = [
+  "ALTER TABLE tasks ADD COLUMN prepared INTEGER NOT NULL DEFAULT 0;",
+  `ALTER TABLE tasks ADD COLUMN wants_update INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE tasks ADD COLUMN merging TEXT;`,
+];
 
 export type TaskState = "queued" | "running" | "done" | "failed" | "cancelled" | "lost" | "closed";
 export type Outcome = "done" | "failed" | "cancelled" | "lost";
@@ -75,6 +81,8 @@ export type Task = Readonly<{
   prompt: string;
   session: string | null;
   prepared: number;
+  wants_update: number;
+  merging: string | null;
   message: string | null;
   head: string | null;
   cancel_requested: number;
@@ -243,7 +251,7 @@ export class Store {
   progress(
     id: string,
     runner: string,
-    changes: Partial<Pick<Task, "session" | "head" | "prepared">>,
+    changes: Partial<Pick<Task, "session" | "head" | "base" | "prepared" | "wants_update" | "merging">>,
   ): boolean {
     const entries = Object.entries(changes);
     const assignments = entries.map(([column]) => `${column} = ?`).join(", ");
@@ -287,7 +295,7 @@ export class Store {
   }
 
   /** Starts another turn of a settled task. An agent that never got a session has not seen the original request. */
-  requeue(id: string, prompt: string): Task {
+  requeue(id: string, prompt: string, update = false): Task {
     return this.#transaction(() => {
       const task = this.get(id);
       const settled = "state IN ('done', 'failed', 'cancelled', 'lost')";
@@ -295,6 +303,7 @@ export class Store {
         !this.#change(id, settled, [], {
           state: "queued",
           prompt: task.session ? prompt : `${task.prompt}\n\n${prompt}`,
+          wants_update: update ? 1 : 0,
           turn: task.turn + 1,
           queued_at: Date.now(),
         })

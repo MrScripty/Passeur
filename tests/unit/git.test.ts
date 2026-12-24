@@ -34,7 +34,11 @@ test("revisions and branches are validated, not interpreted as options", async (
 
 test("a snapshot includes unfinished work and changes nothing in the worktree", async (t) => {
   const { repository, base, worktree, root } = await setup(t);
-  assert.deepEqual(await git.snapshotWorktree(repository.id, worktree, "s"), { commit: base, omitted: [] });
+  assert.deepEqual(await git.snapshotWorktree(repository.id, worktree, "s"), {
+    commit: base,
+    omitted: [],
+    unresolved: [],
+  });
   write(worktree, { "a.txt": "two\n", "new file.txt": "x\n", "ignored/x": "x\n" });
   sh(worktree, "add", "a.txt");
   const status = sh(worktree, "status", "--porcelain");

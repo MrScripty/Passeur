@@ -14,8 +14,8 @@ const INSTRUCTIONS = `Passeur gives coding tasks to other agents, each in its ow
 4. result gives the changed files and current warnings. Review the branch, test it and merge it yourself with Git.
 5. finalize every task: integrated once merged, archived to keep unmerged work under a ref.
 Warnings mean that work in progress collides: "conflict" cannot be merged by Git; "changed-dependency" merges cleanly but
-leaves code that no longer fits. Tell the affected agent with respond once its turn ends, or cancel it. The shared_changes
-in a result are not warnings: both sides changed the same thing, so read those places when you merge.`;
+leaves code that no longer fits. Merge one task, then respond to the other with update set once its turn ends, or cancel
+it. The shared_changes in a result are not warnings: both sides changed the same thing, so read those places when you merge.`;
 
 const taskId = z.uuid().describe("task_id from submit");
 
@@ -77,10 +77,19 @@ export function createServer(openStore: () => Store): McpServer {
     {
       description:
         "Continue a task whose turn has ended: answer its question, correct it or ask for more. Same agent session and branch.",
-      inputSchema: z.strictObject({ task_id: taskId, message: z.string().trim().min(1).max(200_000) }),
+      inputSchema: z.strictObject({
+        task_id: taskId,
+        message: z.string().trim().min(1).max(200_000),
+        update: z
+          .boolean()
+          .default(false)
+          .describe(
+            "First merge the target branch into the task's worktree, so the agent works on top of what was merged since. It is told to resolve any conflicts.",
+          ),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    ({ task_id, message }) => answer(() => operations.respond(openStore(), task_id, message)),
+    ({ task_id, message, update }) => answer(() => operations.respond(openStore(), task_id, message, update)),
   );
 
   server.registerTool(
