@@ -13,8 +13,9 @@ const INSTRUCTIONS = `Passeur gives coding tasks to other agents, each in its ow
 3. A finished turn may end with a question or incomplete work: read it, and use respond to continue the same agent.
 4. result gives the changed files and current warnings. Review the branch, test it and merge it yourself with Git.
 5. finalize every task: integrated once merged, archived to keep unmerged work under a ref.
-Warnings mean that work in progress collides: "conflict" cannot be merged by Git; "same-symbol" and "changed-dependency"
-merge cleanly but may not work together. Tell the affected agent with respond once its turn ends, or cancel it.`;
+Warnings mean that work in progress collides: "conflict" cannot be merged by Git; "changed-dependency" merges cleanly but
+leaves code that no longer fits. Tell the affected agent with respond once its turn ends, or cancel it. The shared_changes
+in a result are not warnings: both sides changed the same thing, so read those places when you merge.`;
 
 const taskId = z.uuid().describe("task_id from submit");
 
@@ -97,7 +98,7 @@ export function createServer(openStore: () => Store): McpServer {
     "result",
     {
       description:
-        "The agent's full message, the branch and commit holding its work, changed files, and current warnings.",
+        "The agent's full message, the branch and commit holding its work, changed files, current warnings, and changes shared with other work.",
       inputSchema: z.strictObject({ task_id: taskId }),
       annotations: { readOnlyHint: true },
     },

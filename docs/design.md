@@ -55,10 +55,11 @@ carry their task's ID in their environment. Any process that uses Passeur settle
 `lost`, after stopping what was left. If something will not stop, the task says so. A process that both clears its
 environment and detaches from its parent before a stop is not found.
 
-**A warning is proven or not given.** `overlap/broken` looks at the uses one side added, and resolves each in the base,
-in that side's commit and in the merged tree. It warns if the use led to a symbol that the other side changed and, once
-merged, leads to nothing or to a definition it does not fit. A lookup has three answers: found, certainly gone, or
-unknown. Only the first two can lead to a warning. Whatever a language's rules do not recognise is unknown, including a
+**A warning is proven or not given.** Changes to the same symbol or file that Git merges cleanly prove nothing, so they
+are only listed in a task's result and wake no one. For the rest, `overlap/broken` looks at the uses one side added, and
+resolves each in the base, in that side's commit and in the merged tree. It warns if the use led to a symbol that the
+other side changed and, once merged, leads to nothing or to a definition it does not fit. A lookup has three answers:
+found, certainly gone, or unknown. Only the first two can lead to a warning. Whatever a language's rules do not recognise is unknown, including a
 position in the syntax where a name might be defined, so a gap in the rules costs a warning rather than inventing one.
 
 Whether a use still fits is decided in `overlap/contract` from what the use shows, as it reads in the merged file:

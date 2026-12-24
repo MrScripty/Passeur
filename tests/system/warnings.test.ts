@@ -33,6 +33,34 @@ test("running tasks are warned about while there is time to act", async (t) => {
   assert.equal(store.get(one.task_id).state, "running");
 });
 
+test("changes that merge cleanly wake no one but are in the result", async (t) => {
+  const { root, track, settled } = await isolate(t);
+  commit(root, {
+    "long.ts": `export function f() {\n${"  g();\n".repeat(20)}}\n`,
+    "notes.cfg": "\n".repeat(20),
+  });
+  const { client, call } = await connect(root);
+  t.after(() => client.close());
+  const ids: string[] = [];
+  for (const line of [2, 19]) {
+    const prompt = `SH sed -i '${line}s/$/ h${line}();/' long.ts notes.cfg`;
+    const { task_id } = await call("submit", { title: `Line ${line}`, prompt });
+    track(task_id);
+    await settled(task_id);
+    ids.push(task_id);
+  }
+  assert.deepEqual((await call("wait")).warnings, []);
+  const { warnings, shared_changes } = await call("result", { task_id: ids[0] });
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(
+    shared_changes.map(({ kind, path, symbol }: Record<string, string>) => [kind, path, symbol]),
+    [
+      ["same-symbol", "long.ts", "f"],
+      ["same-file", "notes.cfg", undefined],
+    ],
+  );
+});
+
 test("a finished task is compared with where its target is now", async (t) => {
   const { root, track, settled } = await isolate(t);
   commit(root, BASE);

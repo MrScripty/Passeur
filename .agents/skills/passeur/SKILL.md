@@ -20,7 +20,7 @@ description: Delegate coding or review tasks to other agents through the Passeur
 
   | Warning | Usual answer |
   | --- | --- |
-  | `conflict`, `same-symbol` | Merge one task first, then `respond` to the other with what changed. |
+  | `conflict` | Merge one task first, then `respond` to the other with what changed. |
   | `changed-dependency` | Tell the task using the old form what the new one is. |
 
   `respond` works only between turns. If going on would be wasted, `cancel` and then `respond`: the work and

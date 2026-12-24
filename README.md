@@ -58,9 +58,7 @@ You merge. Passeur never merges, pushes or runs your tests.
 | Kind | Meaning |
 | --- | --- |
 | `conflict` | Git cannot merge a file. Lists the functions and types both sides changed in it. |
-| `same-symbol` | Both changed the same function or type, in places Git merges cleanly. |
 | `changed-dependency` | One changed something so that code the other added no longer fits it, or removed or moved it. |
-| `same-file` | Both changed a file whose language Passeur does not parse. |
 
 For example:
 
@@ -68,6 +66,10 @@ For example:
 changed-dependency: src/area.ts area
   "Add height" changes it: `export function area(w: number)` → `export function area(w: number, h: number)`. "Add room" adds code using it in src/app.ts (room).
 ```
+
+When both sides changed the same function or type, or the same file in a language Passeur does not parse, and Git
+merges it cleanly, that is no warning, because nothing shows it is wrong. `result` lists it under `shared_changes`, as a
+place to read when you merge.
 
 Running tasks are compared every 30 seconds with every other open task and with the branch they are meant for.
 Symbols are read in TypeScript, JavaScript, Svelte, Vue, Python, Rust, Go, Java, Kotlin, C#, C, C++, Zig, Odin, Ruby,
