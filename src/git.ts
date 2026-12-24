@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, copyFile, lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, copyFile, lstat, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { PasseurError } from "./errors.ts";
@@ -190,6 +190,18 @@ async function marked(repo: string, tree: string, paths: readonly string[]): Pro
 }
 
 /**
+ * Copies an index with its age, if there is one. Git reads files again that are as new as the index, since a change
+ * of the same size could otherwise be missed. A newer copy would make it trust them.
+ */
+async function copyIndex(from: string, to: string): Promise<void> {
+  const stats = await stat(from).catch(() => undefined);
+  if (!stats) return;
+  await copyFile(from, to);
+  const seconds = Math.floor(stats.mtimeMs / 1_000);
+  await utimes(to, seconds, seconds);
+}
+
+/**
  * Commits everything in a directory except ignored files, using a private index. Neither the branch, the
  * index nor any file changes. Returns the current commit when there is nothing new.
  *
@@ -207,7 +219,7 @@ async function snapshot(
     const env = { GIT_DIR: gitDirectory, GIT_WORK_TREE: workTree, GIT_INDEX_FILE: join(scratch, "index") };
     const parent = await git(workTree, ["rev-parse", "HEAD"], env);
     // The worktree's own index knows which files are unchanged, which saves reading every one of them.
-    await copyFile(join(gitDirectory, "index"), env.GIT_INDEX_FILE).catch(() => {});
+    await copyIndex(join(gitDirectory, "index"), env.GIT_INDEX_FILE);
     await git(workTree, ["read-tree", "--reset", parent], env);
     // Exits with 1 after adding everything it can; what it could not add is listed below.
     const added = await run(workTree, ["add", "--all", "--ignore-errors", "."], env);
