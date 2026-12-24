@@ -43,10 +43,21 @@ function brief(task: Task) {
   };
 }
 
-function warnings(store: Store, repo: string, taskId?: string, after = 0) {
+/** Both sides changed the same thing and Git can merge it. Nothing shows that it is wrong, so no one is woken for it. */
+const isShared = ({ kind }: Overlap) => kind === "same-symbol" || kind === "same-file";
+const isWarning = (overlap: Overlap) => !isShared(overlap);
+
+function overlaps(
+  store: Store,
+  repo: string,
+  wanted: (overlap: Overlap) => boolean,
+  taskId?: string,
+  after = 0,
+) {
   return store
     .overlaps(repo)
     .filter((overlap) => overlap.seq > after && (!taskId || overlap.a === taskId || overlap.b === taskId))
+    .filter(wanted)
     .map(({ a, b, kind, path, symbol, detail }: Overlap) => ({
       kind,
       path,
@@ -123,7 +134,7 @@ export async function wait(
     const cursor = store.clock();
     const tasks = request.taskId ? [store.get(request.taskId)] : store.open(repo);
     const finished = tasks.filter((task) => !isActive(task) && task.seq > request.after);
-    const found = warnings(store, repo, request.taskId, request.after);
+    const found = overlaps(store, repo, isWarning, request.taskId, request.after);
     const idle = !tasks.some(isActive);
     if (finished.length > 0 || found.length > 0 || idle || Date.now() >= deadline || signal?.aborted) {
       return {
@@ -170,6 +181,7 @@ export async function result(store: Store, taskId: string) {
   if (!isActive(store.get(taskId))) await refreshOverlaps(store, taskId);
   const task = store.get(taskId);
   const head = task.head ?? task.base;
+  const shared = overlaps(store, task.repo, isShared, taskId);
   const [files, commits] = await Promise.all([
     git.changedFiles(task.repo, task.base, head),
     git.countCommits(task.repo, task.base, head),
@@ -183,7 +195,8 @@ export async function result(store: Store, taskId: string) {
     commits,
     files: files.slice(0, MAX_FILES),
     ...(files.length > MAX_FILES ? { files_omitted: files.length - MAX_FILES } : {}),
-    warnings: warnings(store, task.repo, taskId),
+    warnings: overlaps(store, task.repo, isWarning, taskId),
+    ...(shared.length > 0 ? { shared_changes: shared } : {}),
     ...(task.overlap_note ? { warnings_incomplete: task.overlap_note } : {}),
     ...(task.disposition ? { disposition: task.disposition } : {}),
     worktree: task.worktree,
