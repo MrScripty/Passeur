@@ -5,9 +5,9 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, copyFile, lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, copyFile, lstat, mkdtemp, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { PasseurError } from "./errors.ts";
 import { privateDirectory } from "./paths.ts";
 
@@ -190,6 +190,18 @@ async function marked(repo: string, tree: string, paths: readonly string[]): Pro
 }
 
 /**
+ * Copies an index with its age, if there is one. Git reads files again that are as new as the index, since a change
+ * of the same size could otherwise be missed. A newer copy would make it trust them.
+ */
+async function copyIndex(from: string, to: string): Promise<void> {
+  const stats = await stat(from).catch(() => undefined);
+  if (!stats) return;
+  await copyFile(from, to);
+  const seconds = Math.floor(stats.mtimeMs / 1_000);
+  await utimes(to, seconds, seconds);
+}
+
+/**
  * Commits everything in a directory except ignored files, using a private index. Neither the branch, the
  * index nor any file changes. Returns the current commit when there is nothing new.
  *
@@ -207,7 +219,7 @@ async function snapshot(
     const env = { GIT_DIR: gitDirectory, GIT_WORK_TREE: workTree, GIT_INDEX_FILE: join(scratch, "index") };
     const parent = await git(workTree, ["rev-parse", "HEAD"], env);
     // The worktree's own index knows which files are unchanged, which saves reading every one of them.
-    await copyFile(join(gitDirectory, "index"), env.GIT_INDEX_FILE).catch(() => {});
+    await copyIndex(join(gitDirectory, "index"), env.GIT_INDEX_FILE);
     await git(workTree, ["read-tree", "--reset", parent], env);
     // Exits with 1 after adding everything it can; what it could not add is listed below.
     const added = await run(workTree, ["add", "--all", "--ignore-errors", "."], env);
@@ -358,6 +370,38 @@ export async function removeWorktree(
   else await git(repo, ["worktree", "prune"]);
   const ref = `refs/heads/${branch}`;
   if (await refCommit(repo, ref)) await git(repo, ["update-ref", "-d", ref, head]);
+}
+
+export const treeOf = (repo: string, commit: string): Promise<string> =>
+  git(repo, ["rev-parse", "--verify", `${commit}^{tree}`]);
+
+/**
+ * Puts a tree's files into a worktree of their own, which belongs to no branch, and makes that worktree if need be.
+ * Whatever was in it goes, except that ignored files stay for the next build unless it is to be `pristine`.
+ */
+export async function checkOut(
+  repo: string,
+  worktree: string,
+  tree: string,
+  pristine: boolean,
+): Promise<void> {
+  const commit = await git(repo, ["commit-tree", tree, "-m", "Passeur check"], await identity(repo));
+  if (!(await exists(worktree))) {
+    privateDirectory(join(worktree, ".."));
+    await git(repo, ["worktree", "add", "--quiet", "--detach", worktree, commit]);
+    return;
+  }
+  const env = { GIT_DIR: await adminDirectory(repo, worktree), GIT_WORK_TREE: worktree };
+  await git(worktree, ["update-ref", "--no-deref", "HEAD", commit], env);
+  await git(worktree, ["read-tree", "--reset", "-u", commit], env);
+  await git(worktree, ["clean", "-ffdq", ...(pristine ? ["-x"] : [])], env);
+}
+
+/** Removes such a worktree, if it exists. */
+export async function removeCheckout(repo: string, worktree: string): Promise<void> {
+  // Its own link to the repository is not trusted, so nothing in it decides what is removed.
+  await rm(worktree, { recursive: true, force: true, maxRetries: 3 });
+  await rm(join(repo, "worktrees", basename(worktree)), { recursive: true, force: true });
 }
 
 export const archiveRef = (id: string): string => `refs/passeur/archive/${id}`;

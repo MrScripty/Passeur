@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import * as git from "../../src/git.ts";
 import { commit, createRepo, sh, temporary, write } from "../support/repo.ts";
 
@@ -49,6 +50,14 @@ test("a snapshot includes unfinished work and changes nothing in the worktree", 
   );
   assert.equal(sh(worktree, "status", "--porcelain"), status);
   assert.equal(sh(worktree, "rev-parse", "HEAD"), base);
+});
+
+test("a change of the same size right after the checkout is not missed", async (t) => {
+  const { repository, worktree } = await setup(t);
+  writeFileSync(join(worktree, "a.txt"), "two\n");
+  await sleep(1_100); // Git compares whole seconds
+  const { commit } = await git.snapshotWorktree(repository.id, worktree, "work");
+  assert.equal(sh(worktree, "show", `${commit}:a.txt`), "two");
 });
 
 test("a finished turn is committed to its branch wherever the worker left HEAD", async (t) => {

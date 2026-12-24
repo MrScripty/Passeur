@@ -23,6 +23,7 @@ description: Delegate coding or review tasks to other agents through the Passeur
   | --- | --- |
   | `conflict` | Merge one task first, then `respond` to the other with `update: true` and what to look out for. |
   | `changed-dependency` | The same. The task using the old form then has the new one in its worktree. |
+  | `broken-merge` | The same. Pass on the output of the failing check. |
 
   `respond` works only between turns. If going on would be wasted, `cancel` and then `respond`: the work and
   the session are kept.
@@ -31,5 +32,6 @@ description: Delegate coding or review tasks to other agents through the Passeur
 
 - `done` means the agent stopped by itself, not that the work is right. Read the message; it may be a question.
 - `failed`, `cancelled` and `lost` tasks keep their work too. `respond` continues them.
+- `check` appears if the user configured one. If it fails on this work, `respond` with the output before you review.
 - Read `git diff <base>...<branch>`, merge it yourself, and test the merged result.
 - `finalize` as `integrated` after merging, or as `archived` to keep work you are not merging.

@@ -5,7 +5,7 @@ import { codex } from "./agents/codex.ts";
 import { muse } from "./agents/muse.ts";
 import { opencode } from "./agents/opencode.ts";
 import { pumas } from "./agents/pumas.ts";
-import { type AgentConfig, type Config, locate } from "./config.ts";
+import { type AgentConfig, type Config, locate, type RepositoryConfig } from "./config.ts";
 import { PasseurError } from "./errors.ts";
 import type { Mode } from "./store.ts";
 
@@ -51,10 +51,14 @@ Do not merge, push, or touch other worktrees or branches.`,
 Report what you find, with file and line references.`,
 };
 
-/** `setup` is the command that has prepared the worktree, if there is one. */
-export function firstPrompt(mode: Mode, prompt: string, setup?: string): string {
+export function firstPrompt(mode: Mode, prompt: string, repository?: RepositoryConfig): string {
+  const { setup, check } = repository ?? {};
   const prepared = setup ? `\nThe worktree has been set up with \`${setup}\`.` : "";
-  return `${RULES[mode]}${prepared}
+  const checked =
+    check && mode === "implement"
+      ? `\nYour work will be checked with \`${check}\`, so run that yourself.`
+      : "";
+  return `${RULES[mode]}${prepared}${checked}
 No one can answer while you work, and anything outside your sandbox is refused. If you cannot continue without
 an answer, stop and end with the question; the answer will arrive as your next message.
 Finish with a short summary: what you did, what you checked, and what is left.

@@ -51,7 +51,7 @@ codex mcp add passeur -- passeur mcp
 Tasks belong to the repository, not to the session that submitted them. They keep running if that session
 ends, and any later session can pick them up. `passeur list` shows them in a terminal.
 
-You merge. Passeur never merges, pushes or runs your tests.
+You merge. Passeur never merges into your branches and never pushes.
 
 ## Warnings
 
@@ -59,6 +59,7 @@ You merge. Passeur never merges, pushes or runs your tests.
 | --- | --- |
 | `conflict` | Git cannot merge a file. Lists the functions and types both sides changed in it. |
 | `changed-dependency` | One changed something so that code the other added no longer fits it, or removed or moved it. |
+| `broken-merge` | Each passes your own check alone, and merged they fail it. Needs a [`check` command](#preparing-and-checking-work). |
 
 For example:
 
@@ -94,7 +95,7 @@ So a warning can be relied on, and silence cannot. These are not reported:
 - a change inside a function's body
 - much of the code without type annotations, where values are of unknown type
 
-Test the merged result.
+A `check` command finds some of these, as far as your build and tests do. Test the merged result.
 
 ## Configure
 
@@ -126,20 +127,19 @@ Nothing is required. To change something, create `~/.config/passeur/config.json`
 | `agents.*.env` | `[]` | Names of further environment variables to pass on, such as an API key. |
 | `agents.*.library` | the one that is open | For Pumas: the library's folder. |
 | `agents.*.pumas_rpc` | on `PATH`, or from the desktop package | For Pumas: path of `pumas-rpc`. |
-
 | `repositories` | none | What Passeur runs for a repository, by the path of any checkout. See below. |
 
 If you list `agents`, only those are available.
 
-### Preparing worktrees
+### Preparing and checking work
 
 A new worktree has no installed dependencies, so an agent often cannot build or test in it. Name a command that
-prepares it:
+prepares it, and one that tells whether work is sound:
 
 ```json
 {
   "repositories": {
-    "~/code/shop": { "setup": "npm ci" }
+    "~/code/shop": { "setup": "npm ci", "check": "npm run build && npm test" }
   }
 }
 ```
@@ -148,12 +148,24 @@ prepares it:
 | --- | --- | --- |
 | `setup` | none | Runs in a task's worktree before the agent first starts. |
 | `setup_writes` | `[]` | Directories outside the worktree it may write, such as a package manager's cache. |
-| `max_minutes` | 30 | Longest run. |
+| `check` | none | Runs on finished work. Succeeds if the work is sound. |
+| `check_network` | `false` | Whether `check` can use the network. |
+| `max_minutes` | 30 | Longest run of a command. |
 
-It runs in [Bubblewrap](https://github.com/containers/bubblewrap), with the network, and can write only to the worktree,
-temporary directories and `setup_writes`. Whatever it leaves must be ignored by Git, and what it leaves running is
-stopped. If it fails, the agent is not started, and the task says why. These settings are not read from the
-repository, because a delegated agent could change them there.
+**`setup`** must leave nothing that Git would commit. If it fails, the agent is not started, and the task says why.
+
+**`check`** runs when an agent finishes, on its work merged into the target branch, and then merged with each of the
+five other tasks that finished last. This happens in a worktree of its own, where `setup` runs first. The task stays
+`running` meanwhile and keeps its slot. The outcome is in the task's `check`: whether the work passes, fails, or cannot
+be judged because the target already fails. A failure becomes a `broken-merge` warning only if both sides pass alone and
+the merge fails twice, the second time from a clean worktree, with one side passing again afterwards. `cancel` during a
+check stops the check and keeps the finished work.
+
+Both run in [Bubblewrap](https://github.com/containers/bubblewrap) and can write only to the worktree and temporary
+directories. If your build tool needs a cache it can write, point it there in the command. Both run what the repository
+contains, including what an agent changed in it, and `setup` has the network and can read what you can read. If that
+matters to you, use a setup that runs no code from the repository, such as `npm ci --ignore-scripts`. These settings are
+not read from the repository, because a delegated agent could change them there.
 
 Codex and Claude Code run without your own settings for them, so hooks and MCP servers you added there do not
 apply. OpenCode reads yours, because providers are defined there, but MCP tools are denied and a repository's

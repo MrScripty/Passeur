@@ -1,3 +1,5 @@
+import { brokenMerge } from "../checks.ts";
+import { loadConfig, repositoryConfig } from "../config.ts";
 import * as git from "../git.ts";
 import type { ComparedTip, Store } from "../store.ts";
 import { compare } from "./compare.ts";
@@ -26,6 +28,7 @@ export async function refreshOverlaps(store: Store, taskId: string): Promise<voi
     if (task.target && target) {
       others.push({ id: task.target, head: target, name: task.target.replace("refs/heads/", "") });
     }
+    const settings = others.length > 0 ? await repositoryConfig(await loadConfig(), task.repo) : undefined;
     for (const other of others) {
       // Either task's runner may do this, so keep the pair in one order.
       const [a, b] = other.id === task.target || self.id < other.id ? [self, other] : [other, self];
@@ -34,7 +37,8 @@ export async function refreshOverlaps(store: Store, taskId: string): Promise<voi
         { commit: a.head, name: a.name },
         { commit: b.head, name: b.name },
       );
-      store.recordOverlaps(task.repo, a, b, findings);
+      const broken = settings?.check ? await brokenMerge(store, task.repo, settings, a, b) : [];
+      store.recordOverlaps(task.repo, a, b, [...findings, ...broken]);
       if (note) notes.push(note);
     }
   } catch (error) {
