@@ -30,6 +30,10 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm ci --ignore-scripts
+      - name: Sandbox for the tests
+        run: |
+          sudo apt-get install --yes --no-install-recommends bubblewrap
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - name: Proposed commits
         run: node scripts/check.ts range "$BASE" "$HEAD"
         env:

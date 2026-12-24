@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { adapters, missingFor, programOf } from "./agents.ts";
-import { loadConfig, locate } from "./config.ts";
+import { loadConfig, locate, lostRepositories } from "./config.ts";
 import { PasseurError } from "./errors.ts";
 import { gitVersion } from "./git.ts";
 import { serve } from "./mcp.ts";
@@ -62,6 +62,16 @@ async function doctor(): Promise<boolean> {
         );
         if (!found.some(({ usable }) => usable)) throw new Error("no configured agent can run");
         return found.map(({ line }) => line).join("\n              ");
+      },
+    ],
+    [
+      "repositories",
+      async () => {
+        const config = await loadConfig();
+        const [paths, lost] = [Object.keys(config.repositories), await lostRepositories(config)];
+        if (lost.length > 0) throw new Error(`not in a Git repository: ${lost.join(", ")}`);
+        if (paths.length > 0 && !(await locate("bwrap"))) throw new Error("their commands need bwrap");
+        return paths.join("\n              ") || "none configured";
       },
     ],
   ];

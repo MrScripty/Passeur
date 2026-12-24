@@ -15,6 +15,8 @@ test("doctor names what is wrong and list shows open tasks", async (t) => {
   const id = await start("FAIL no");
   await settled(id);
   assert.match(passeur("list", root).stdout, new RegExp(`^failed +${id} +fake +Test task`));
+  writeFileSync(paths.config(), '{"repositories": {"/nonexistent": {"setup": "x"}}}');
+  assert.match(passeur("doctor").stdout, /FAIL +repositories +.*nonexistent/);
   writeFileSync(paths.config(), '{"agents": {"x": {"type": "codex", "program": "/nonexistent"}}}');
   const { status, stdout, stderr } = passeur("doctor");
   assert.equal(status, 1);

@@ -123,7 +123,33 @@ Nothing is required. To change something, create `~/.config/passeur/config.json`
 | `agents.*.library` | the one that is open | For Pumas: the library's folder. |
 | `agents.*.pumas_rpc` | on `PATH`, or from the desktop package | For Pumas: path of `pumas-rpc`. |
 
+| `repositories` | none | What Passeur runs for a repository, by the path of any checkout. See below. |
+
 If you list `agents`, only those are available.
+
+### Preparing worktrees
+
+A new worktree has no installed dependencies, so an agent often cannot build or test in it. Name a command that
+prepares it:
+
+```json
+{
+  "repositories": {
+    "~/code/shop": { "setup": "npm ci" }
+  }
+}
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `setup` | none | Runs in a task's worktree before the agent first starts. |
+| `setup_writes` | `[]` | Directories outside the worktree it may write, such as a package manager's cache. |
+| `max_minutes` | 30 | Longest run. |
+
+It runs in [Bubblewrap](https://github.com/containers/bubblewrap), with the network, and can write only to the worktree,
+temporary directories and `setup_writes`. Whatever it leaves must be ignored by Git, and what it leaves running is
+stopped. If it fails, the agent is not started, and the task says why. These settings are not read from the
+repository, because a delegated agent could change them there.
 
 Codex and Claude Code run without your own settings for them, so hooks and MCP servers you added there do not
 apply. OpenCode reads yours, because providers are defined there, but MCP tools are denied and a repository's

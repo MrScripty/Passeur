@@ -22,7 +22,8 @@ queues another turn from any state except the first two and `closed`.
 | `git` | Worktrees, snapshots and whether work is integrated |
 | `processes` | Process identity and stopping |
 | `agents`, `agents/` | Which agents exist; each program's arguments and events |
-| `sandbox` | Confining an agent that has no sandbox |
+| `sandbox` | Confining what has no sandbox of its own, and the environment it sees |
+| `commands` | Running a repository's configured commands |
 | `runner` | One turn from slot to commit, and recovery |
 | `overlap/` | Comparing two commits |
 | `operations` | What callers may do |
@@ -39,6 +40,10 @@ paths so that `git add --all` fails. Neither has to work for the result to be a 
 **Every agent is confined, commands and editing tools alike.** An agent with its own sandbox uses it, and must refuse to
 start without it. OpenCode has none, so it runs in two: the program in one that can write the worktree and its own data
 and reach its model, its shell in another without that data or the network.
+
+**Configured commands are the user's, their content is not.** `npm ci` is named in Passeur's configuration but runs what the
+repository says, which another agent may have written. So such commands are confined as well, and the repository's Git
+directory is read-only to them. Their processes carry the task's ID and are stopped with it.
 
 **Pumas Library is asked every turn.** `pumas-rpc` names the running library, and its answer identifies that exact
 instance on every request, so a restarted library refuses instead of answering for another. Passeur never starts it.
@@ -84,8 +89,9 @@ rules in `overlap/rules/` need neither, at the price of more unknowns.
   [`agentContract`](../tests/support/agent-contract.ts), which runs the real program against a fake model.
 - **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`. How its
   names and imports work goes in [`src/overlap/rules/`](../src/overlap/rules), with tests in `tests/overlap/references`
-  that cover what must stay silent as well as what must not. Without rules it gets no `changed-dependency` warnings. Add rules only
-  for a language in use: they are the largest and most delicate part of Passeur. A grammar that `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
+  that cover what must stay silent as well as what must not. Without rules it gets no `changed-dependency` warnings. Add
+  rules only for a language in use: they are the largest and most delicate part of Passeur. A grammar that
+  `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
 - **A database column:** raise `SCHEMA_VERSION` in `src/store.ts` and migrate from the previous version.
 
 ## Why version 1 was replaced

@@ -19,6 +19,8 @@ test("mistakes are named instead of ignored", async (t) => {
     ['{"max_runing": 3}', /max_runing/],
     ['{"agents": {"x": {"type": "gpt"}}}', /agents\.x\.type/],
     ['{"default_agent": "nobody"}', /default_agent/],
+    ['{"repositories": {"project": {"setup": "x"}}}', /absolute path/],
+    ['{"repositories": {"/p": {"check_it": "x"}}}', /check_it/],
     ['{"agents": {"x": {"type": "codex", "library": "/x"}}}', /only for agents of type pumas/],
   ] as const) {
     writeFileSync(path, text);

@@ -43,17 +43,6 @@ export async function chooseAgent(config: Config, name?: string): Promise<string
   throw new PasseurError("unavailable", `Not installed or not on PATH: ${[...missing].join(", ")}`);
 }
 
-const ALLOWED =
-  /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_[A-Z]+|TZ|TERM|TMPDIR|XDG_[A-Z_]+|CODEX_HOME|CLAUDE_CONFIG_DIR|(HTTPS?|ALL|NO)_PROXY)$/i;
-
-/** Agents see an ordinary login environment, not whatever secrets the caller happens to hold. */
-export function agentEnvironment(agent: AgentConfig): NodeJS.ProcessEnv {
-  const visible = Object.entries(process.env).filter(
-    ([name]) => ALLOWED.test(name) || agent.env.includes(name),
-  );
-  return Object.fromEntries(visible);
-}
-
 const RULES: Readonly<Record<Mode, string>> = {
   implement: `You are working in your own Git worktree, created for this task. Change files there as needed.
 You do not need to commit: everything you leave in the worktree, except ignored files, is committed when you finish.
@@ -62,8 +51,10 @@ Do not merge, push, or touch other worktrees or branches.`,
 Report what you find, with file and line references.`,
 };
 
-export function firstPrompt(mode: Mode, prompt: string): string {
-  return `${RULES[mode]}
+/** `setup` is the command that has prepared the worktree, if there is one. */
+export function firstPrompt(mode: Mode, prompt: string, setup?: string): string {
+  const prepared = setup ? `\nThe worktree has been set up with \`${setup}\`.` : "";
+  return `${RULES[mode]}${prepared}
 No one can answer while you work, and anything outside your sandbox is refused. If you cannot continue without
 an answer, stop and end with the question; the answer will arrive as your next message.
 Finish with a short summary: what you did, what you checked, and what is left.

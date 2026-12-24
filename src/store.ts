@@ -8,7 +8,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlit
 import { PasseurError } from "./errors.ts";
 import { privateDirectory } from "./paths.ts";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const SCHEMA = `
   CREATE TABLE clock (seq INTEGER NOT NULL);
   INSERT INTO clock VALUES (0);
@@ -26,6 +26,7 @@ const SCHEMA = `
     turn INTEGER NOT NULL DEFAULT 1,
     prompt TEXT NOT NULL,           -- input of the current turn
     session TEXT,                   -- the agent's own session, once known
+    prepared INTEGER NOT NULL DEFAULT 0, -- whether the repository's setup has run in the worktree
     message TEXT,                   -- the agent's last message, or why there is none
     head TEXT,                      -- latest snapshot, including unfinished work
     cancel_requested INTEGER NOT NULL DEFAULT 0,
@@ -52,6 +53,9 @@ const SCHEMA = `
   ) STRICT;
 `;
 
+/** What brings a database from each version to the next, starting with version 1. */
+const MIGRATIONS = ["ALTER TABLE tasks ADD COLUMN prepared INTEGER NOT NULL DEFAULT 0;"];
+
 export type TaskState = "queued" | "running" | "done" | "failed" | "cancelled" | "lost" | "closed";
 export type Outcome = "done" | "failed" | "cancelled" | "lost";
 export type Mode = "implement" | "review";
@@ -70,6 +74,7 @@ export type Task = Readonly<{
   turn: number;
   prompt: string;
   session: string | null;
+  prepared: number;
   message: string | null;
   head: string | null;
   cancel_requested: number;
@@ -109,15 +114,16 @@ export class Store {
     chmodSync(path, 0o600);
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
     this.#transaction(() => {
-      const version = this.#db.prepare("PRAGMA user_version").get()?.user_version;
+      const version = Number(this.#db.prepare("PRAGMA user_version").get()?.user_version);
       if (version === SCHEMA_VERSION) return;
-      if (version !== 0) {
+      if (version > SCHEMA_VERSION) {
         throw new PasseurError(
           "unsupported",
           `${path} has schema ${version}; this version needs ${SCHEMA_VERSION}`,
         );
       }
-      this.#db.exec(`${SCHEMA} PRAGMA user_version = ${SCHEMA_VERSION};`);
+      const steps = version === 0 ? [SCHEMA] : MIGRATIONS.slice(version - 1);
+      this.#db.exec(`${steps.join("\n")} PRAGMA user_version = ${SCHEMA_VERSION};`);
     });
   }
 
@@ -234,7 +240,11 @@ export class Store {
   }
 
   /** Records progress. Only the runner that owns the task may, and only while it does. */
-  progress(id: string, runner: string, changes: Partial<Pick<Task, "session" | "head">>): boolean {
+  progress(
+    id: string,
+    runner: string,
+    changes: Partial<Pick<Task, "session" | "head" | "prepared">>,
+  ): boolean {
     const entries = Object.entries(changes);
     const assignments = entries.map(([column]) => `${column} = ?`).join(", ");
     return (
@@ -276,7 +286,7 @@ export class Store {
     );
   }
 
-  /** Starts another turn of a settled task. An agent that never got a session needs the original request again. */
+  /** Starts another turn of a settled task. An agent that never got a session has not seen the original request. */
   requeue(id: string, prompt: string): Task {
     return this.#transaction(() => {
       const task = this.get(id);
@@ -284,7 +294,7 @@ export class Store {
       if (
         !this.#change(id, settled, [], {
           state: "queued",
-          prompt,
+          prompt: task.session ? prompt : `${task.prompt}\n\n${prompt}`,
           turn: task.turn + 1,
           queued_at: Date.now(),
         })
