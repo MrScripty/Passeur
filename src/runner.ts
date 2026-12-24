@@ -56,6 +56,7 @@ async function runAgent(
   task: Task,
   config: Config,
   setup: string | undefined,
+  news: string | undefined,
   watch: () => void,
 ): Promise<Ending> {
   const agent = config.agents[task.agent];
@@ -64,7 +65,8 @@ async function runAgent(
   const graceMs = config.stop_grace_seconds * 1_000;
   const directory = privateDirectory(paths.logs(task.id));
   const file = join(directory, `turn-${task.turn}`);
-  const prompt = task.session ? task.prompt : firstPrompt(task.mode, task.prompt, setup);
+  const message = news ? `${news}\n\n${task.prompt}` : task.prompt;
+  const prompt = task.session ? message : firstPrompt(task.mode, message, setup);
   await writeFile(`${file}.prompt`, prompt, { mode: 0o600 });
 
   const input = await open(`${file}.prompt`, "r");
@@ -87,7 +89,7 @@ async function runAgent(
       stdio: [input.fd, "pipe", errors.fd],
     });
 
-    let message = "";
+    let said = "";
     let end: { ok: boolean; reason?: string } | undefined;
     let endedAt = 0;
     let exited: string | undefined;
@@ -110,7 +112,7 @@ async function runAgent(
       for (const event of adapter.read(value)) {
         if (event.kind === "session") {
           if (!task.session) store.progress(task.id, SELF, { session: event.id });
-        } else if (event.kind === "message") message = event.text.slice(0, MAX_MESSAGE);
+        } else if (event.kind === "message") said = event.text.slice(0, MAX_MESSAGE);
         else if (event.kind === "working") {
           end = undefined;
           endedAt = 0;
@@ -145,8 +147,8 @@ async function runAgent(
     }
     await Promise.race([output.closed || once(output, "close"), sleep(1_000)]);
 
-    if (stopped) return { ...stopped, message: [stopped.message, message].filter(Boolean).join("\n\n") };
-    if (end?.ok) return { outcome: "done", message };
+    if (stopped) return { ...stopped, message: [stopped.message, said].filter(Boolean).join("\n\n") };
+    if (end?.ok) return { outcome: "done", message: said };
     const { buffer, bytesRead } = await errors.read(
       Buffer.alloc(2_000),
       0,
@@ -154,11 +156,54 @@ async function runAgent(
       Math.max(0, (await errors.stat()).size - 2_000),
     );
     const reason = end?.reason ?? `${programOf(agent)} ${exited} without finishing the turn.`;
-    const details = [reason, message, buffer.toString("utf8", 0, bytesRead).trim()];
+    const details = [reason, said, buffer.toString("utf8", 0, bytesRead).trim()];
     return { outcome: "failed", message: details.filter(Boolean).join("\n\n") };
   } finally {
     events.end();
     await Promise.all([input.close(), errors.close()]);
+  }
+}
+
+/** The merge a task's agent is resolving. */
+export const mergeOf = (task: Task): git.Merge | undefined =>
+  task.merging ? (JSON.parse(task.merging) as git.Merge) : undefined;
+
+const some = (paths: readonly string[]) =>
+  `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ` and ${paths.length - 20} more` : ""}`;
+
+/**
+ * Merges the target branch into the worktree if the turn is to begin with that. Returns what to tell the agent,
+ * or why it cannot start.
+ */
+async function bringIn(store: Store, task: Task): Promise<string | Ending | undefined> {
+  const name = task.target?.replace("refs/heads/", "");
+  const resolve = (paths: readonly string[]) =>
+    `${name} is being merged into your worktree, and Git could not merge these files: ${paths.join(", ")}. Each conflict
+is marked with <<<<<<<, ======= and >>>>>>>, with your side above and that of ${name} below. Edit the files so that
+both changes survive and no marker is left. You do not need to run Git for this.`;
+  const earlier = mergeOf(task);
+  if (earlier) return resolve(earlier.paths);
+  if (!task.wants_update || !task.target) return undefined;
+  try {
+    const commit = await git.resolveCommit(task.repo, task.target);
+    const summary = `Merge ${name} into ${task.title}\n\nPasseur-Task: ${task.id}`;
+    const merged = await git.mergeInto(task.repo, task.worktree, task.branch, commit, summary);
+    if (!merged) return undefined;
+    const { head, files, conflicts } = merged;
+    if (conflicts.length > 0) {
+      store.progress(task.id, SELF, {
+        head,
+        prepared: 0,
+        merging: JSON.stringify({ commit, paths: conflicts }),
+      });
+      return resolve(conflicts);
+    }
+    store.progress(task.id, SELF, { head, prepared: 0, base: commit });
+    return `${name} has been merged into your worktree since your last turn. It changed ${some(files)}.`;
+  } catch (error) {
+    const reason = `${name} could not be merged into its worktree: ${describe(error)}`;
+    const advice = "Merge it yourself, or respond without `update`.";
+    return { outcome: "failed", message: `The agent was not started, because ${reason}. ${advice}` };
   }
 }
 
@@ -169,7 +214,8 @@ async function setUp(
   config: Config,
   { setup: command, setup_writes, max_minutes }: RepositoryConfig,
 ): Promise<Ending | undefined> {
-  if (!command || task.prepared) return undefined;
+  // Files with conflict markers may be what the command reads.
+  if (!command || task.prepared || task.merging) return undefined;
   const before = await git.snapshotWorktree(task.repo, task.worktree, task.title);
   const { how, reason, tail } = await runCommand({
     command,
@@ -208,7 +254,8 @@ function watcher(store: Store, task: Task, config: Config): { poll(): void; sett
   let running: Promise<void> | undefined;
   const check = async () => {
     try {
-      const { commit } = await git.snapshotWorktree(task.repo, task.worktree, `${task.title} (unfinished)`);
+      const title = `${task.title} (unfinished)`;
+      const { commit } = await git.snapshotWorktree(task.repo, task.worktree, title, mergeOf(task));
       if (commit !== store.get(task.id).head) store.progress(task.id, SELF, { head: commit });
       await refreshOverlaps(store, task.id);
     } catch (error) {
@@ -228,11 +275,18 @@ function watcher(store: Store, task: Task, config: Config): { poll(): void; sett
 /** Commits what the worker left and ends the turn. The work is kept whatever the outcome. */
 async function finish(store: Store, task: Task, { outcome, message }: Ending): Promise<void> {
   let head: string | undefined;
+  let merged = {};
   const notes: string[] = [];
   try {
     const summary = `${task.title}\n\nPasseur-Task: ${task.id}`;
-    const result = await git.commitWorktree(task.repo, task.worktree, task.branch, summary);
+    const merge = mergeOf(task);
+    const result = await git.commitWorktree(task.repo, task.worktree, task.branch, summary, merge);
     head = result.commit;
+    if (result.unresolved.length > 0) {
+      notes.push(
+        `Conflict markers are left in ${some(result.unresolved)}. Until they are resolved, Git will not merge this branch cleanly; respond to continue.`,
+      );
+    } else if (merge) merged = { base: merge.commit, merging: null };
     if (result.omitted.length > 0) {
       notes.push(`Not committed, still in the worktree: ${result.omitted.slice(0, 20).join(", ")}`);
     }
@@ -240,7 +294,7 @@ async function finish(store: Store, task: Task, { outcome, message }: Ending): P
     notes.push(`The worktree could not be committed: ${describe(error)}`);
     if (outcome === "done") outcome = "failed";
   }
-  if (head && store.progress(task.id, SELF, { head })) await refreshOverlaps(store, task.id);
+  if (head && store.progress(task.id, SELF, { head, ...merged })) await refreshOverlaps(store, task.id);
   store.settle(task.id, SELF, outcome, [message, ...notes].filter(Boolean).join("\n\n"), head);
 }
 
@@ -263,12 +317,14 @@ export async function runTask(store: Store, taskId: string): Promise<void> {
       }
       await sleep(POLL_MS);
     }
+    const news = await bringIn(store, store.get(taskId));
     const task = store.get(taskId);
+    if (typeof news === "object") return await finish(store, task, news);
     const repository = await repositoryConfig(config, task.repo);
     const obstacle = repository && (await setUp(store, task, config, repository));
     if (obstacle) return await finish(store, task, obstacle);
     const watch = watcher(store, task, config);
-    const ending = await runAgent(store, task, config, repository?.setup, watch.poll);
+    const ending = await runAgent(store, task, config, repository?.setup, news, watch.poll);
     await watch.settled();
     await finish(store, task, ending);
   } catch (error) {

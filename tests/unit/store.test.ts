@@ -52,10 +52,14 @@ test("a database of the first version is brought up to date with its tasks", (t)
   const { store, path } = open(t);
   store.create(task("a"));
   const raw = new DatabaseSync(path);
-  raw.exec("ALTER TABLE tasks DROP COLUMN prepared; PRAGMA user_version = 1");
+  raw.exec(`ALTER TABLE tasks DROP COLUMN prepared; ALTER TABLE tasks DROP COLUMN wants_update;
+    ALTER TABLE tasks DROP COLUMN merging; PRAGMA user_version = 1`);
   raw.close();
   const { store: later } = open(t, path);
-  assert.deepEqual([later.get("a").prompt, later.get("a").prepared], ["do it", 0]);
+  assert.deepEqual(
+    [later.get("a").prompt, later.get("a").prepared, later.get("a").merging],
+    ["do it", 0, null],
+  );
   assert.deepEqual(open(t, path).store.get("a"), later.get("a"));
 });
 

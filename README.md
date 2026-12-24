@@ -43,7 +43,7 @@ codex mcp add passeur -- passeur mcp
 | --- | --- |
 | `submit` | Starts a task from your current commit and returns at once. |
 | `wait` | Returns when a task ends its turn or a new warning appears. |
-| `respond` | Continues a task in the same agent session: an answer, a correction, more work. |
+| `respond` | Continues a task in the same agent session: an answer, a correction, more work. With `update`, it first merges the target branch into the task. |
 | `cancel` | Stops the agent and everything it started. Its work so far is kept. |
 | `result` | Gives the agent's message, branch, changed files and current warnings. |
 | `finalize` | Removes the worktree and branch once the work is merged, or archives it. |
@@ -70,6 +70,10 @@ changed-dependency: src/area.ts area
 When both sides changed the same function or type, or the same file in a language Passeur does not parse, and Git
 merges it cleanly, that is no warning, because nothing shows it is wrong. `result` lists it under `shared_changes`, as a
 place to read when you merge.
+
+To act on a warning, merge one of the two tasks, then `respond` to the other with `update`. Its agent then continues on
+top of the merged work, and is told which files changed and which conflicts to resolve. Until it has removed every
+conflict marker, Git still reports the conflict, so a half-resolved branch cannot be merged by accident.
 
 Running tasks are compared every 30 seconds with every other open task and with the branch they are meant for.
 Symbols are read in TypeScript, JavaScript, Svelte, Vue, Python, Rust, Go, Java, Kotlin, C#, C, C++, Zig, Odin, Ruby,

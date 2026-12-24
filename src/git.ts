@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, copyFile, lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PasseurError } from "./errors.ts";
@@ -19,6 +19,8 @@ const SAFE = [
   "-c",
   "diff.ignoreSubmodules=dirty",
 ];
+/** Larger files are not searched for conflict markers. */
+const MAX_MARKED_BYTES = 50_000_000;
 const FALLBACK_IDENTITY = { name: "Passeur", email: "passeur@localhost" };
 
 type Result = Readonly<{ code: number; stdout: string; stderr: string }>;
@@ -166,14 +168,40 @@ async function identity(repo: string): Promise<Record<string, string>> {
   };
 }
 
-/** `omitted` lists files the commit could not include: unreadable ones and nested repositories. */
-export type Snapshot = Readonly<{ commit: string; omitted: readonly string[] }>;
+export type Snapshot = Readonly<{
+  commit: string;
+  /** Files the commit could not include: unreadable ones and nested repositories. */
+  omitted: readonly string[];
+  /** Files that still have conflict markers. */
+  unresolved: readonly string[];
+}>;
+
+/** A merge into a worktree that left conflict markers in some files. */
+export type Merge = Readonly<{ commit: string; paths: readonly string[] }>;
+
+/** Those of a tree's files that have conflict markers. */
+async function marked(repo: string, tree: string, paths: readonly string[]): Promise<string[]> {
+  const texts = await readTexts(
+    repo,
+    paths.map((path) => `${tree}:${path}`),
+    MAX_MARKED_BYTES,
+  );
+  return paths.filter((path) => /^(<{7}|>{7}) /m.test(texts.get(`${tree}:${path}`) ?? ""));
+}
 
 /**
  * Commits everything in a directory except ignored files, using a private index. Neither the branch, the
  * index nor any file changes. Returns the current commit when there is nothing new.
+ *
+ * What `merge` brings in is only recorded as merged once no conflict marker is left. Until then Git still sees the
+ * conflicts, so that nobody can merge the markers without noticing.
  */
-async function snapshot(gitDirectory: string, workTree: string, message: string): Promise<Snapshot> {
+async function snapshot(
+  gitDirectory: string,
+  workTree: string,
+  message: string,
+  merge?: Merge,
+): Promise<Snapshot> {
   const scratch = await mkdtemp(join(tmpdir(), "passeur-index-"));
   try {
     const env = { GIT_DIR: gitDirectory, GIT_WORK_TREE: workTree, GIT_INDEX_FILE: join(scratch, "index") };
@@ -196,12 +224,19 @@ async function snapshot(gitDirectory: string, workTree: string, message: string)
     );
     const omitted = [...new Set(splitZ(missed).map((path) => path.replace(/\/$/, "")))].sort();
     const tree = await git(workTree, ["write-tree"], env);
-    if (tree === (await git(workTree, ["rev-parse", `${parent}^{tree}`], env)))
-      return { commit: parent, omitted };
+    const unresolved = merge ? await marked(gitDirectory, tree, merge.paths) : [];
+    const parents = ["-p", parent];
+    if (merge && unresolved.length === 0) {
+      const isKnown = await succeeds(gitDirectory, ["merge-base", "--is-ancestor", merge.commit, parent]);
+      if (!isKnown) parents.push("-p", merge.commit);
+    }
+    if (parents.length === 2 && tree === (await git(workTree, ["rev-parse", `${parent}^{tree}`], env)))
+      return { commit: parent, omitted, unresolved };
     const author = { ...env, ...(await identity(gitDirectory)) };
     return {
-      commit: await git(workTree, ["commit-tree", tree, "-p", parent, "-m", message], author),
+      commit: await git(workTree, ["commit-tree", tree, ...parents, "-m", message], author),
       omitted,
+      unresolved,
     };
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -209,8 +244,13 @@ async function snapshot(gitDirectory: string, workTree: string, message: string)
 }
 
 /** Snapshots a worker's files while it may still be running. */
-export async function snapshotWorktree(repo: string, worktree: string, message: string): Promise<Snapshot> {
-  return snapshot(await adminDirectory(repo, worktree), worktree, message);
+export async function snapshotWorktree(
+  repo: string,
+  worktree: string,
+  message: string,
+  merge?: Merge,
+): Promise<Snapshot> {
+  return snapshot(await adminDirectory(repo, worktree), worktree, message, merge);
 }
 
 /**
@@ -222,9 +262,10 @@ export async function commitWorktree(
   worktree: string,
   branch: string,
   message: string,
+  merge?: Merge,
 ): Promise<Snapshot> {
   const directory = await adminDirectory(repo, worktree);
-  const result = await snapshot(directory, worktree, message);
+  const result = await snapshot(directory, worktree, message, merge);
   const env = { GIT_DIR: directory, GIT_WORK_TREE: worktree };
   const ref = `refs/heads/${branch}`;
   await git(worktree, ["update-ref", "--no-deref", "-m", "passeur: end of turn", ref, result.commit], env);
@@ -233,12 +274,71 @@ export async function commitWorktree(
   return result;
 }
 
+/** Files in the worktree that `from` lacks and that `to` would replace. Git overwrites those it ignores. */
+async function filesInTheWay(repo: string, worktree: string, from: string, to: string): Promise<string[]> {
+  const known = new Set(await listPaths(repo, from));
+  const wanted = (await listPaths(repo, to)).filter((path) => !known.has(path));
+  const found = new Set<string>();
+  for (const path of wanted) {
+    const names = path.split("/");
+    for (let length = 1; length <= names.length; length++) {
+      const part = names.slice(0, length).join("/");
+      if (known.has(part)) break;
+      const stats = await lstat(join(worktree, part)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!stats) break;
+      if (length === names.length || !stats.isDirectory()) found.add(part);
+      if (!stats.isDirectory()) break;
+    }
+  }
+  return [...found];
+}
+
 /** Changes the files of a stopped worktree, and its index, from one snapshot to another. Ignored files stay. */
 export async function changeFiles(repo: string, worktree: string, from: string, to: string): Promise<void> {
   const env = { GIT_DIR: await adminDirectory(repo, worktree), GIT_WORK_TREE: worktree };
   await git(worktree, ["read-tree", "--reset", from], env);
   await run(worktree, ["update-index", "-q", "--refresh"], env); // exits with 1 if files differ
   await git(worktree, ["read-tree", "-m", "-u", from, to], env);
+}
+
+/**
+ * Merges a commit into a stopped worktree. Conflicts are left in the files, for whoever works there to resolve;
+ * they are to be passed as `merge` when its files are committed. Undefined if there was nothing to merge.
+ *
+ * Files change before anything says that they were merged. If this is interrupted, they look like the task's own.
+ */
+export async function mergeInto(
+  repo: string,
+  worktree: string,
+  branch: string,
+  commit: string,
+  message: string,
+): Promise<{ head: string; files: string[]; conflicts: string[] } | undefined> {
+  const { commit: head } = await commitWorktree(repo, worktree, branch, `${message}\n\nLeft in the worktree`);
+  if (await succeeds(repo, ["merge-base", "--is-ancestor", commit, head])) return undefined;
+  const { tree, conflicts } = await mergeTrees(repo, head, commit);
+  const editable = new Set(await marked(repo, tree, conflicts));
+  const others = conflicts.filter((path) => !editable.has(path));
+  if (others.length > 0) {
+    const list = others.slice(0, 20).join(", ");
+    throw new PasseurError("conflict", `it was deleted or moved on one side, or is not text: ${list}`);
+  }
+  const inTheWay = await filesInTheWay(repo, worktree, head, tree);
+  if (inTheWay.length > 0) {
+    const list = inTheWay.slice(0, 20).join(", ");
+    throw new PasseurError(
+      "conflict",
+      `it would overwrite files in the worktree that are not in Git: ${list}`,
+    );
+  }
+  await changeFiles(repo, worktree, head, tree);
+  const files = (await changedFiles(repo, head, tree)).map(({ path }) => path);
+  if (conflicts.length > 0) return { head, files, conflicts };
+  const merged = await commitWorktree(repo, worktree, branch, message, { commit, paths: [] });
+  return { head: merged.commit, files, conflicts };
 }
 
 /** Whether merging `commit` into `target` would change nothing, however it was integrated. */
@@ -276,6 +376,11 @@ export async function changedFiles(repo: string, from: string, to: string): Prom
     const count = (value: string) => (value === "-" ? null : Number(value));
     return { path: path.join("\t"), added: count(added), removed: count(removed) };
   });
+}
+
+/** Everything in a commit or tree, submodules and links included. */
+async function listPaths(repo: string, tree: string): Promise<string[]> {
+  return splitZ(await git(repo, ["ls-tree", "-r", "-z", "--name-only", tree]));
 }
 
 /** Regular files of a commit or tree. */
