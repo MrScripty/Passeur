@@ -19,8 +19,9 @@ How the resolution was checked on 2026-12-23, besides the tests in `tests/overla
   Rust repositories is called missing.
 - **Against history.** 1,722 pairs of merged branches in 13 repositories were compared as if they were running tasks.
   There were five `changed-dependency` warnings. Each was checked in the merged source, and each is a real break.
-- **By hand only.** C# and shell were checked by reading samples from real repositories. For the other languages there
-  was no real code at hand, so they rest on the tests alone.
+- **By hand only.** C# and shell were checked by reading samples from real repositories. For Go, Java, Kotlin, C, C++,
+  Zig, Odin, Ruby, PHP and Lua there was no real code at hand. Their import rules were removed in M11 for that reason;
+  they are in Git history at `b3376a9` if one of these languages comes into use.
 
 The replay found false warnings while this was built, and they decided the present rules: a type that is written
 differently proves nothing, a use is judged as it reads after the merge, and the changer's own code is taken to work.

@@ -84,8 +84,8 @@ rules in `overlap/rules/` need neither, at the price of more unknowns.
   [`agentContract`](../tests/support/agent-contract.ts), which runs the real program against a fake model.
 - **A language:** add it to [`src/overlap/languages.ts`](../src/overlap/languages.ts) and to the two tables in `tests/overlap`. How its
   names and imports work goes in [`src/overlap/rules/`](../src/overlap/rules), with tests in `tests/overlap/references`
-  that cover what must stay silent as well as what must not. Without rules it gets no `changed-dependency` warnings. A
-  grammar that `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
+  that cover what must stay silent as well as what must not. Without rules it gets no `changed-dependency` warnings. Add rules only
+  for a language in use: they are the largest and most delicate part of Passeur. A grammar that `@vscode/tree-sitter-wasm` lacks goes in [`grammars/`](../grammars/README.md).
 - **A database column:** raise `SCHEMA_VERSION` in `src/store.ts` and migrate from the previous version.
 
 ## Why version 1 was replaced
