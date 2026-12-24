@@ -40,6 +40,9 @@ const repositorySchema = z.strictObject({
   setup: z.string().min(1).optional(),
   /** Directories outside the worktree that `setup` may write, such as a package manager's cache. */
   setup_writes: z.array(directory).default([]),
+  /** Command that tells whether work is sound, such as building and testing it. */
+  check: z.string().min(1).optional(),
+  check_network: z.boolean().default(false),
   /** Longest run of a command. */
   max_minutes: z.number().positive().max(1_440).default(30),
 });

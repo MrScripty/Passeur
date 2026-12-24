@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { adapters, firstPrompt, programOf } from "./agents.ts";
+import { checkWork, removeCheckout } from "./checks.ts";
 import { runCommand } from "./commands.ts";
 import { type Config, loadConfig, type RepositoryConfig, repositoryConfig } from "./config.ts";
 import * as git from "./git.ts";
@@ -55,7 +56,7 @@ async function runAgent(
   store: Store,
   task: Task,
   config: Config,
-  setup: string | undefined,
+  repository: RepositoryConfig | undefined,
   news: string | undefined,
   watch: () => void,
 ): Promise<Ending> {
@@ -66,7 +67,7 @@ async function runAgent(
   const directory = privateDirectory(paths.logs(task.id));
   const file = join(directory, `turn-${task.turn}`);
   const message = news ? `${news}\n\n${task.prompt}` : task.prompt;
-  const prompt = task.session ? message : firstPrompt(task.mode, message, setup);
+  const prompt = task.session ? message : firstPrompt(task.mode, message, repository);
   await writeFile(`${file}.prompt`, prompt, { mode: 0o600 });
 
   const input = await open(`${file}.prompt`, "r");
@@ -273,7 +274,12 @@ function watcher(store: Store, task: Task, config: Config): { poll(): void; sett
 }
 
 /** Commits what the worker left and ends the turn. The work is kept whatever the outcome. */
-async function finish(store: Store, task: Task, { outcome, message }: Ending): Promise<void> {
+async function finish(
+  store: Store,
+  task: Task,
+  { outcome, message }: Ending,
+  check?: () => Promise<string | null>,
+): Promise<void> {
   let head: string | undefined;
   let merged = {};
   const notes: string[] = [];
@@ -295,7 +301,12 @@ async function finish(store: Store, task: Task, { outcome, message }: Ending): P
     if (outcome === "done") outcome = "failed";
   }
   if (head && store.progress(task.id, SELF, { head, ...merged })) await refreshOverlaps(store, task.id);
-  store.settle(task.id, SELF, outcome, [message, ...notes].filter(Boolean).join("\n\n"), head);
+  const full = [message, ...notes].filter(Boolean).join("\n\n");
+  if (check && outcome === "done" && store.endTurn(task.id, SELF, full)) {
+    store.progress(task.id, SELF, { check_note: await check() });
+    await refreshOverlaps(store, task.id);
+  }
+  store.settle(task.id, SELF, outcome, full, head);
 }
 
 /** The body of a runner process. */
@@ -324,9 +335,11 @@ export async function runTask(store: Store, taskId: string): Promise<void> {
     const obstacle = repository && (await setUp(store, task, config, repository));
     if (obstacle) return await finish(store, task, obstacle);
     const watch = watcher(store, task, config);
-    const ending = await runAgent(store, task, config, repository?.setup, news, watch.poll);
+    const ending = await runAgent(store, task, config, repository, news, watch.poll);
     await watch.settled();
-    await finish(store, task, ending);
+    const isChecked = repository?.check && task.mode === "implement";
+    const check = isChecked ? () => checkWork(store, taskId, config, repository) : undefined;
+    await finish(store, task, ending, check);
   } catch (error) {
     await stopTask(taskId, 5_000);
     await finish(store, store.get(taskId), { outcome: "failed", message: describe(error) });
@@ -335,10 +348,18 @@ export async function runTask(store: Store, taskId: string): Promise<void> {
 
 /** Settles tasks whose runner is gone: stops what it left running and keeps its work. */
 export async function recover(store: Store): Promise<void> {
-  for (const task of store.active()) {
-    const abandoned = task.runner ? !isAlive(task.runner) : Date.now() > task.queued_at + START_LIMIT_MS;
-    if (!abandoned || !store.takeOver(task.id, task.runner, SELF)) continue;
-    const remaining = await stopTask(task.id, 5_000);
+  for (const { id, runner, queued_at } of store.active()) {
+    const abandoned = runner ? !isAlive(runner) : Date.now() > queued_at + START_LIMIT_MS;
+    if (!abandoned || !store.takeOver(id, runner, SELF)) continue;
+    const task = store.get(id);
+    const remaining = await stopTask(id, 5_000);
+    if (task.ended && remaining.length === 0) {
+      // The agent had finished, and only the check was interrupted.
+      await removeCheckout(task).catch((error) => console.error(`checkout: ${describe(error)}`));
+      store.progress(id, SELF, { check_note: "The check was interrupted." });
+      store.settle(id, SELF, "done", task.message ?? "");
+      continue;
+    }
     const message =
       remaining.length > 0
         ? `Its runner stopped unexpectedly, and these processes may still change files: ${remaining.join(", ")}.`

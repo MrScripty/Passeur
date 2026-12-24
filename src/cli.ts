@@ -94,7 +94,7 @@ async function list(directory: string): Promise<void> {
   }
   if (active.length + finished.length === 0) console.log("No open tasks.");
   for (const { kind, path, symbol, detail } of warnings) {
-    console.log(`\n${kind}: ${path}${symbol ? ` ${symbol}` : ""}\n  ${detail}`);
+    console.log(`\n${[`${kind}:`, path, symbol].filter(Boolean).join(" ")}\n  ${detail}`);
   }
 }
 

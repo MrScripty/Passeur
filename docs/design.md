@@ -24,6 +24,7 @@ queues another turn from any state except the first two and `closed`.
 | `agents`, `agents/` | Which agents exist; each program's arguments and events |
 | `sandbox` | Confining what has no sandbox of its own, and the environment it sees |
 | `commands` | Running a repository's configured commands |
+| `checks` | What to check finished work with, and whose fault a failure is |
 | `runner` | One turn from slot to commit, and recovery |
 | `overlap/` | Comparing two commits |
 | `operations` | What callers may do |
@@ -54,6 +55,13 @@ repository, never read from the worktree, and hooks and file monitors are off.
 **Work is not deleted.** `finalize` first commits anything left in the worktree. It refuses if Git cannot keep a
 file, and refuses `integrated` unless merging the branch into the target would change nothing. Ignored files are the
 exception: they go with the worktree.
+
+**A failed check is attributed before it is reported.** `checks` stores each outcome under the files' tree and the
+commands used, so nothing is checked twice, and a warning is derived from three results: both sides passed and their merge
+failed. The merge must fail again from a clean worktree, and one side must then still pass, or the failure is `unstable`:
+a flaky test, a stale build or a service that went away. A failing `setup` and a timeout prove nothing. Of two finished
+tasks, the one that ended later checks the pair. The task stays `running` until then, so that whoever waits for it learns
+of the warning with the result, but `ended` is set, and if the runner dies the finished work is still `done`.
 
 **Conflict markers are never recorded as merged.** `respond` with `update` leaves conflicts in the worktree's files for
 the agent. If markers remain when its turn ends, they are committed, since work is always kept, but the commit does not

@@ -6,7 +6,7 @@
 | Acceptance | `pending` |
 | Operation | `start`, requested by the maintainer on 2026-12-23 |
 | Current phase | Second extension, requested on 2026-12-23: rely on the project's own checks instead of on more analysis |
-| Next slice | M14 |
+| Next slice | None; A8 and A10 need the maintainer |
 | Branch | `v2`, integration branch from `main` at `46863a2`. Each milestone is one pull request into `v2`. The maintainer decides if and when `v2` reaches `main`. |
 | Issues | [issues.md](issues.md) |
 
@@ -60,7 +60,8 @@ prompts nobody could answer, and services refusing clients from another build.
 
 - **Concerns and owners.** `store` owns durable state and transitions; `git` owns worktrees and snapshots;
   `agents` owns each CLI's arguments and events; `processes` owns process identity and stopping; `runner`
-  owns a turn's lifetime; `overlap` owns comparison; `operations` owns what callers may do; `mcp` and `cli`
+  owns a turn's lifetime; `overlap` owns comparison; `commands` runs what the user configured; `checks` owns what is checked and
+  whose fault a failure is; `operations` owns what callers may do; `mcp` and `cli`
   only present it.
 - **Necessary interleaving.** Stopping an agent's processes must precede the final snapshot. The runner
   holds that ordering, and recovery of a dead runner reuses the same function.
@@ -87,7 +88,7 @@ prompts nobody could answer, and services refusing clients from another build.
 | A6 | Every agent program starts, confines commands and editing tools, finishes, fails and resumes as `agents` expects | contract | installed CLIs, no account | passed: `npm run test:agents`, codex-cli 0.179.0, Claude Code 2.1.357, Muse Code 1.5.4 and OpenCode 2.4.4 |
 | A12 | A worktree is set up before its first turn, and a failing setup is reported instead of worked around | system | simulated agent | passed: `tests/system/setup.test.ts` |
 | A13 | A task can continue on top of what has been merged since, conflicts included, and never leaves a branch that would merge conflict markers | system | simulated agent | passed: `tests/system/update.test.ts` |
-| A14 | Work that passes alone and fails merged is reported, and nothing else is | system | simulated agent, representative sandbox | pending |
+| A14 | Work that passes alone and fails merged is reported, and nothing else is | system | simulated agent, representative sandbox | passed: `tests/system/{checks,broken-merge}.test.ts` |
 | A7 | The packed package installs and serves MCP | release-artifact | representative | passed: `npm run test:package` |
 | A8 | Real tasks finish and produce the requested commit, for each agent with an account | user-workflow | required-real, needs the maintainer's accounts | pending |
 | A9 | The running Pumas Library and its model are found, or what is missing is named | contract | `pumas-rpc` 0.9.0 | passed without a loaded model, against the CI build of `f3b10746`; the rest in `tests/unit/pumas.test.ts` |
@@ -110,7 +111,7 @@ prompts nobody could answer, and services refusing clients from another build.
 | M11 | Import rules only for languages in use | `src/overlap/` | `Done` |
 | M12 | New worktrees are set up | `src/config.ts`, `src/commands.ts`, `src/runner.ts`, `src/store.ts` | `Done` |
 | M13 | `respond` can bring in the target branch | `src/git.ts`, `src/runner.ts`, `src/store.ts`, `src/operations.ts`, `src/mcp.ts` | `Done` |
-| M14 | Merged work is checked with the project's own command | `src/checks.ts`, `src/runner.ts`, `src/store.ts`, `src/overlap/refresh.ts` | `Planned` |
+| M14 | Merged work is checked with the project's own command | `src/checks.ts`, `src/runner.ts`, `src/store.ts`, `src/overlap/refresh.ts` | `Done` |
 
 Every milestone passes `npm run check` and `npm test` locally and in CI before it merges.
 

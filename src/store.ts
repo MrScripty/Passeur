@@ -8,8 +8,21 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlit
 import { PasseurError } from "./errors.ts";
 import { privateDirectory } from "./paths.ts";
 
-const SCHEMA_VERSION = 3;
+const KEEP_CHECKS_MS = 30 * 24 * 3_600_000;
+const SCHEMA_VERSION = 4;
+const CHECKS = `
+  CREATE TABLE checks (
+    repo TEXT NOT NULL,
+    tree TEXT NOT NULL,             -- the files that were checked
+    recipe TEXT NOT NULL,           -- the commands that checked them
+    outcome TEXT NOT NULL CHECK (outcome IN ('passed', 'failed', 'confirmed', 'unstable')),
+    detail TEXT NOT NULL,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, tree, recipe)
+  ) STRICT;
+`;
 const SCHEMA = `
+  ${CHECKS}
   CREATE TABLE clock (seq INTEGER NOT NULL);
   INSERT INTO clock VALUES (0);
   CREATE TABLE tasks (
@@ -29,6 +42,8 @@ const SCHEMA = `
     prepared INTEGER NOT NULL DEFAULT 0, -- whether the repository's setup has run in the worktree
     wants_update INTEGER NOT NULL DEFAULT 0, -- whether the turn begins by merging the target into the worktree
     merging TEXT,                   -- a merge of the target whose conflicts the agent is to resolve, as JSON
+    ended INTEGER,                  -- clock value when the agent finished the turn, which is then checked
+    check_note TEXT,                -- what checking the finished turn showed
     message TEXT,                   -- the agent's last message, or why there is none
     head TEXT,                      -- latest snapshot, including unfinished work
     cancel_requested INTEGER NOT NULL DEFAULT 0,
@@ -60,6 +75,9 @@ const MIGRATIONS = [
   "ALTER TABLE tasks ADD COLUMN prepared INTEGER NOT NULL DEFAULT 0;",
   `ALTER TABLE tasks ADD COLUMN wants_update INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE tasks ADD COLUMN merging TEXT;`,
+  `ALTER TABLE tasks ADD COLUMN ended INTEGER;
+   ALTER TABLE tasks ADD COLUMN check_note TEXT;
+   ${CHECKS}`,
 ];
 
 export type TaskState = "queued" | "running" | "done" | "failed" | "cancelled" | "lost" | "closed";
@@ -83,6 +101,8 @@ export type Task = Readonly<{
   prepared: number;
   wants_update: number;
   merging: string | null;
+  ended: number | null;
+  check_note: string | null;
   message: string | null;
   head: string | null;
   cancel_requested: number;
@@ -104,6 +124,14 @@ export type OverlapFinding = Readonly<{
   kind: string;
   path: string;
   symbol: string | null;
+  detail: string;
+}>;
+/**
+ * "confirmed" is a merge that failed twice, the second time from nothing, and between runs in which one side passed.
+ * "unstable" means that the same files both failed and passed.
+ */
+export type CheckResult = Readonly<{
+  outcome: "passed" | "failed" | "confirmed" | "unstable";
   detail: string;
 }>;
 /** One side of a comparison: a task, or a branch by its full name, and the commit compared. */
@@ -251,7 +279,9 @@ export class Store {
   progress(
     id: string,
     runner: string,
-    changes: Partial<Pick<Task, "session" | "head" | "base" | "prepared" | "wants_update" | "merging">>,
+    changes: Partial<
+      Pick<Task, "session" | "head" | "base" | "prepared" | "wants_update" | "merging" | "check_note">
+    >,
   ): boolean {
     const entries = Object.entries(changes);
     const assignments = entries.map(([column]) => `${column} = ?`).join(", ");
@@ -261,6 +291,19 @@ export class Store {
         id,
         runner,
       ).changes === 1
+    );
+  }
+
+  /** Records that the agent finished its turn. The task keeps running until its work has been checked. */
+  endTurn(id: string, runner: string, message: string): boolean {
+    return this.#transaction(
+      () =>
+        this.#sql("UPDATE tasks SET message = ?, ended = ? WHERE id = ? AND runner = ?").run(
+          message,
+          this.#tick(),
+          id,
+          runner,
+        ).changes === 1,
     );
   }
 
@@ -304,6 +347,8 @@ export class Store {
           state: "queued",
           prompt: task.session ? prompt : `${task.prompt}\n\n${prompt}`,
           wants_update: update ? 1 : 0,
+          ended: null,
+          check_note: null,
           turn: task.turn + 1,
           queued_at: Date.now(),
         })
@@ -376,6 +421,29 @@ export class Store {
           );
         }
       }
+    });
+  }
+
+  checkResult(repo: string, tree: string, recipe: string): CheckResult | undefined {
+    return this.#sql("SELECT outcome, detail FROM checks WHERE repo = ? AND tree = ? AND recipe = ?").get(
+      repo,
+      tree,
+      recipe,
+    ) as CheckResult | undefined;
+  }
+
+  recordCheck(repo: string, tree: string, recipe: string, { outcome, detail }: CheckResult): void {
+    const now = Date.now();
+    this.#transaction(() => {
+      this.#sql("DELETE FROM checks WHERE checked_at < ?").run(now - KEEP_CHECKS_MS);
+      this.#sql("INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?, ?)").run(
+        repo,
+        tree,
+        recipe,
+        outcome,
+        detail,
+        now,
+      );
     });
   }
 

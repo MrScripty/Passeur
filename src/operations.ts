@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chooseAgent } from "./agents.ts";
+import { removeCheckout } from "./checks.ts";
 import { loadConfig } from "./config.ts";
 import { PasseurError } from "./errors.ts";
 import * as git from "./git.ts";
@@ -29,8 +30,10 @@ export type Submission = Readonly<{
 
 const branchName = (ref: string) => ref.replace("refs/heads/", "");
 
+const shorten = (text: string) =>
+  text.length > BRIEF_MESSAGE ? `${text.slice(0, BRIEF_MESSAGE)}… (see result)` : text;
+
 function brief(task: Task) {
-  const message = task.message ?? "";
   return {
     task_id: task.id,
     title: task.title,
@@ -39,7 +42,9 @@ function brief(task: Task) {
     agent: task.agent,
     turn: task.turn,
     branch: task.branch,
-    message: message.length > BRIEF_MESSAGE ? `${message.slice(0, BRIEF_MESSAGE)}… (see result)` : message,
+    ...(task.ended && isActive(task) ? { note: "The agent has finished; its work is being checked." } : {}),
+    ...(task.check_note ? { check: shorten(task.check_note) } : {}),
+    message: shorten(task.message ?? ""),
   };
 }
 
@@ -60,7 +65,7 @@ function overlaps(
     .filter(wanted)
     .map(({ a, b, kind, path, symbol, detail }: Overlap) => ({
       kind,
-      path,
+      ...(path ? { path } : {}),
       ...(symbol ? { symbol } : {}),
       detail,
       between: [a, branchName(b)],
@@ -194,6 +199,7 @@ export async function result(store: Store, taskId: string) {
   ]);
   return {
     ...brief(task),
+    ...(task.check_note ? { check: task.check_note } : {}),
     message: task.message,
     base: task.base,
     head,
@@ -255,6 +261,7 @@ export async function finalize(
   }
   // Closing first keeps the task from being resumed while its files go. If this fails, it can be repeated.
   const closed = store.get(taskId);
+  await removeCheckout(closed);
   await git.removeWorktree(closed.repo, closed.worktree, closed.branch, closed.head ?? closed.base);
   const kept = closed.disposition === "archived" ? { archive: git.archiveRef(taskId) } : {};
   return {

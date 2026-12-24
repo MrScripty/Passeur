@@ -11,10 +11,11 @@ const INSTRUCTIONS = `Passeur gives coding tasks to other agents, each in its ow
 1. submit each independent task. The agent sees only your prompt and the repository, so state the goal, limits and checks.
 2. wait, passing back the last cursor, until tasks finish or warnings appear.
 3. A finished turn may end with a question or incomplete work: read it, and use respond to continue the same agent.
-4. result gives the changed files and current warnings. Review the branch, test it and merge it yourself with Git.
+4. result gives the changed files, current warnings and, if the user configured one, the outcome of the repository's check.
+   Review the branch, test it and merge it yourself with Git.
 5. finalize every task: integrated once merged, archived to keep unmerged work under a ref.
 Warnings mean that work in progress collides: "conflict" cannot be merged by Git; "changed-dependency" merges cleanly but
-leaves code that no longer fits. Merge one task, then respond to the other with update set once its turn ends, or cancel
+leaves code that no longer fits; "broken-merge" passes the repository's check on each side but not merged. Merge one task, then respond to the other with update set once its turn ends, or cancel
 it. The shared_changes in a result are not warnings: both sides changed the same thing, so read those places when you merge.`;
 
 const taskId = z.uuid().describe("task_id from submit");
